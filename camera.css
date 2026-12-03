@@ -1,0 +1,46 @@
+#photo {
+  z-index:12; display:block; padding:0; background:#080909;
+  --safe-top:max(env(safe-area-inset-top), var(--tg-safe-area-inset-top,0px));
+  --safe-bottom:max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom,0px));
+}
+#photo .camera-stage,#viewfinder { position:absolute; inset:0; width:100%; height:100%; max-height:none; max-width:none; aspect-ratio:auto; border:0; outline:0; }
+#viewfinder { overflow:hidden; background:#080909; }
+#photo #video { object-fit:contain; max-height:none; background:none; }
+.camera-controls { position:absolute; top:50%; left:50%; width:var(--controls-width,100%); height:var(--controls-height,100%); transform:translate(-50%,-50%) rotate(var(--controls-angle,0deg)); pointer-events:none; display:flex; flex-direction:column; justify-content:space-between; }
+.camera-controls button,.camera-controls input,.camera-controls label { pointer-events:auto; }
+.camera-bar { padding:calc(6px + var(--safe-top) + var(--tg-content-safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right)) 6px max(12px,env(safe-area-inset-left)); background:linear-gradient(#000c,transparent); }
+#photo .camera-console { margin:0 auto; padding:4px max(12px,env(safe-area-inset-right)) calc(6px + var(--safe-bottom)) max(12px,env(safe-area-inset-left)); width:100%; display:grid; gap:4px; background:linear-gradient(transparent,#090909ce 35%); }
+#photo .camera-console>* { width:min(600px,100%); justify-self:center; }
+.camera-console .status { color:#f2eee9; text-shadow:0 1px 3px #000; text-align:center; font-size:.8rem; margin:0; }
+.camera-console .status:empty { display:none; }
+.camera-note { display:flex; align-items:center; gap:8px; padding:0 10px; background:#171917d9; border:1px solid #676866; border-radius:12px; }
+.camera-note span { color:#d5c6b7; }
+#photo #notes { margin:0; padding:7px 0; border:0; min-height:36px; border-radius:0; background:transparent; color:white; }
+#photo .camera-readings { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; }
+#photo .camera-readings>span { background:#151716ab; color:white; padding:2px 6px; border-radius:5px; }
+#photo .camera-readings>span:empty { display:none; }
+#levelBtn { min-height:32px; padding:4px 8px; font-size:12px; background:#151716bf; }
+#levelGauge { position:absolute; top:50%; left:50%; width:90px; height:32px; transform:translate(-50%,-50%); pointer-events:none; }
+#levelGauge:before,#levelGauge i { content:''; position:absolute; left:0; top:50%; width:100%; height:2px; background:linear-gradient(to right,#ffe8c9 20%,transparent 20% 80%,#ffe8c9 80%); filter:drop-shadow(0 1px 2px #111); }
+#levelGauge i { background:#f6faf8; left:18%; width:64%; transform:rotate(var(--horizon-angle,0deg)); }
+#levelGauge.aligned i { background:#73e8a9; }
+#photo .camera-actions { display:grid; grid-template-columns:52px 1fr 52px; align-items:center; justify-items:center; }
+#photo .camera-actions button.secondary { max-width:none; }
+#shutter { grid-column:2; height:64px; width:64px; border-radius:50%; background:#fff; border:3px solid #fff; outline:1px solid #777; margin:2px; }
+#lastFrame { position:relative; grid-column:1; height:48px; width:48px; padding:0; border-radius:9px; border:1px solid #eee8; background:#1b201d; }
+#lastFrame img { width:100%; height:100%; object-fit:cover; border-radius:8px; }
+#projectPhotoCount { position:absolute; bottom:-2px; right:-3px; color:white; background:#1a2221; border-radius:6px; padding:2px 5px; font-size:12px; line-height:1.2; }
+#flipCamera { grid-column:3; border-radius:50%; padding:0; height:46px; width:46px; }
+#flipCamera span { display:inline-block; transform:rotate(var(--camera-icon-angle,0deg)); transition:transform .15s ease; font-size:1.8rem; }
+.camera-bearing i { display:inline-block; margin-right:4px; font-style:normal; transform:rotate(var(--camera-icon-angle,0deg)); transition:transform .15s ease; }
+.camera-bearing:has(#compass:empty) { display:none; }
+#projectPhotoCount { transform:rotate(var(--camera-icon-angle,0deg)); transition:transform .15s ease; }
+#photo .camera-tools:empty,#photo .camera-tools:not(:has(> :not([hidden]))) { display:none; }
+.camera-check { display:flex; align-items:center; gap:8px; margin:8px 0; }
+.camera-check input { width:20px; height:20px; margin:0; }
+#photo dialog { pointer-events:auto; }
+@media (max-height:520px) and (pointer:fine) {
+  #photo .camera-console { gap:2px; }
+  #shutter { width:46px; height:46px; }
+  #photo #notes { min-height:32px; }
+}

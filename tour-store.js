@@ -4,15 +4,43 @@
 // Separate stores keep the established photo and boundary databases at version 1.
 const tourStore = (() => {
   let connection;
+  const defaultId = pid => 'project/' + pid;
+  function emptyTour(pid, name = 'Маршрут проекта', key = defaultId(pid)) {
+    return {id:key,projectId:pid,name,start:null,members:[],nodes:{}};
+  }
+  function addMember(tour, scene, legacy = false) {
+    if (tour.members.includes(scene.id)) return;
+    if (scene.projectId !== tour.projectId) throw Error('Панорама из другого проекта');
+    tour.members.push(scene.id);
+    tour.nodes[scene.id] = {view:scene.view || {yaw:0,pitch:0,hfov:90},
+      links:legacy ? scene.links || [] : [], info:legacy ? scene.info || [] : []};
+    if (!tour.start) tour.start = scene.id;
+  }
   function open() {
     if (!connection) {
       connection = new Promise((resolve, reject) => {
-        const req = indexedDB.open('geo-field-tours', 1);
-        req.onupgradeneeded = () => {
-          const scenes = req.result.createObjectStore('scenes', {keyPath: 'id'});
-          scenes.createIndex('projectId', 'projectId');
-          scenes.createIndex('importKey', ['projectId', 'hash'], {unique: true});
-          req.result.createObjectStore('images');
+        const req = indexedDB.open('geo-field-tours', 2);
+        req.onblocked = () => window.dispatchEvent(new Event('tour-upgrade-blocked'));
+        req.onupgradeneeded = event => {
+          if (event.oldVersion === 0) {
+            const scenes = req.result.createObjectStore('scenes', {keyPath: 'id'});
+            scenes.createIndex('projectId', 'projectId');
+            scenes.createIndex('importKey', ['projectId', 'hash'], {unique: true});
+            req.result.createObjectStore('images');
+          }
+          const routes = req.result.createObjectStore('routes', {keyPath:'id'});
+          routes.createIndex('projectId','projectId');
+          if (event.oldVersion === 1) {
+            const request = req.transaction.objectStore('scenes').getAll();
+            request.onsuccess = () => {
+              const groups = new Map();
+              for (const scene of request.result.sort((a,b) => String(a.time).localeCompare(String(b.time)) || a.importOrder-b.importOrder || a.id.localeCompare(b.id))) {
+                if (!groups.has(scene.projectId)) groups.set(scene.projectId,emptyTour(scene.projectId));
+                addMember(groups.get(scene.projectId),scene,true);
+              }
+              for (const tour of groups.values()) routes.add(tour);
+            };
+          }
         };
         req.onsuccess = () => {
           req.result.onversionchange = () => { req.result.close(); connection = null; };
@@ -34,14 +62,22 @@ const tourStore = (() => {
   const list = project => read('scenes', s => s.index('projectId').getAll(project));
   const image = key => read('images', s => s.get(key));
   const findImport = (project, hash) => read('scenes', s => s.index('importKey').getKey([project, hash]));
-  async function insert(scene, blobs) {
+  async function insert(scene, blobs, routeId = defaultId(scene.projectId)) {
     const db = await open();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['scenes', 'images'], 'readwrite');
+      const tx = db.transaction(['scenes', 'images','routes'], 'readwrite');
       tx.oncomplete = () => resolve(scene);
       tx.onabort = () => reject(tx.error || Error('Импорт отменён'));
       tx.objectStore('scenes').add(scene);
       tx.objectStore('images').add(blobs, scene.id);
+      const routes = tx.objectStore('routes');
+      const request = routes.get(routeId);
+      request.onsuccess = () => {
+        const route = request.result || (routeId === defaultId(scene.projectId) && emptyTour(scene.projectId));
+        if (!route || route.projectId !== scene.projectId) { tx.abort(); return; }
+        addMember(route,scene);
+        routes.put(route);
+      };
     });
   }
   // Apply edits to the current records in one transaction, including both ends of a link.
@@ -69,8 +105,56 @@ const tourStore = (() => {
       });
     });
   }
-  return {list, image, findImport, insert, change};
+  function routeWrite(pid,key,edit) {
+    return open().then(db => new Promise((resolve,reject) => {
+      const tx = db.transaction('routes','readwrite'), store = tx.objectStore('routes');
+      let route, failure;
+      tx.oncomplete = () => resolve(route);
+      tx.onabort = () => reject(failure || tx.error || Error('Тур не сохранён'));
+      const req = store.get(key);
+      req.onsuccess = () => {
+        try {
+          route = req.result || (key === defaultId(pid) && emptyTour(pid));
+          if (!route || route.projectId !== pid) throw Error('Тур недоступен');
+          edit(route);
+          store.put(route);
+        } catch (e) { failure = e; tx.abort(); }
+      };
+    }));
+  }
+  async function routes(pid) {
+    const rows = await read('routes',s => s.index('projectId').getAll(pid));
+    if (rows.length) return rows;
+    return [await routeWrite(pid,defaultId(pid),() => {})];
+  }
+  async function createRoute(pid,name) {
+    const route = emptyTour(pid,name,id()), db = await open();
+    return new Promise((resolve,reject) => {
+      const tx = db.transaction('routes','readwrite');
+      tx.oncomplete = () => resolve(route);
+      tx.onabort = () => reject(tx.error || Error('Тур не сохранён'));
+      tx.objectStore('routes').add(route);
+    });
+  }
+  function membership(pid,key,scene,include) {
+    return routeWrite(pid,key,route => {
+      if (include) { addMember(route,scene); return; }
+      route.members = route.members.filter(k => k !== scene.id);
+      delete route.nodes[scene.id];
+      for (const node of Object.values(route.nodes)) node.links = node.links.filter(link => link.to !== scene.id);
+      if (route.start === scene.id) route.start = route.members[0] || null;
+    });
+  }
+  return {list, image, findImport, insert, change, routes, createRoute, routeWrite, membership, defaultId};
 })();
+
+async function originalSceneGps(scene) {
+  if (Object.hasOwn(scene,'originalGps')) return scene.originalGps;
+  if (scene.coordinateSource === 'exif') return scene.gps || null;
+  const image = await tourStore.image(scene.id);
+  if (!image?.original) return null;
+  return (await readExif(image.original)).gps || null;
+}
 
 function signedYaw(angle) { return ((angle + 180) % 360 + 360) % 360 - 180; }
 
@@ -85,20 +169,27 @@ function geoLeg(a, b) {
   return {distance: 12742000 * Math.asin(Math.sqrt(Math.min(1, h))), bearing: Math.atan2(east, north) / rad};
 }
 
-// Store each arrow in image coordinates. Recalibrating north does not move hand-placed arrows.
-function linkScenes(project, from, to, aim) {
+function arrowPosition(link,source,target) {
+  if (link.placement !== 'bearing') return link;
+  const leg = geoLeg(source,target);
+  const knownNorth = source.northSource && !/магнит|неизвест/.test(source.northSource);
+  const yaw = knownNorth && leg && leg.distance > 0.1 ? signedYaw(leg.bearing - source.north) : (source.view?.yaw || 0);
+  return {...link,yaw,pitch:0};
+}
+
+function linkScenes(pid,routeId,from,to,aim) {
   if (from === to) throw Error('Выберите другую панораму');
-  return tourStore.change(project, [from, to], (a, b) => {
-    function upsert(source, target, point) {
-      let arrow = source.links.find(link => link.to === target.id);
-      if (arrow && !point) return;
-      const leg = geoLeg(source, target);
-      const yaw = leg && leg.distance > 0.1 ? signedYaw(leg.bearing - source.north) : source.view.yaw;
-      const position = point ? {...point, placement: 'manual'} : {pitch: 0, yaw, placement: 'bearing'};
-      if (arrow) Object.assign(arrow, position);
-      else source.links.push({to: target.id, ...position});
+  return tourStore.routeWrite(pid,routeId,route => {
+    const a = route.nodes[from], b = route.nodes[to];
+    if (!a || !b) throw Error('Сначала включите обе панорамы в выбранный тур');
+    function upsert(node,target,point) {
+      const existing = node.links.find(link => link.to === target);
+      if (existing && !point) return;
+      const link = point ? {...point,placement:'manual'} : {pitch:0,yaw:0,placement:'bearing'};
+      if (existing) Object.assign(existing,link);
+      else node.links.push({to:target,...link});
     }
-    upsert(a, b, aim);
-    upsert(b, a);
+    upsert(a,to,aim);
+    upsert(b,from);
   });
 }

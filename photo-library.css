@@ -1,0 +1,15 @@
+.library-tools,.library-bulk,.photo-actions {display:flex;flex-wrap:wrap;gap:.65rem;align-items:end}
+.library-tools,.library-bulk {margin:.8rem 0}
+.library-tools>label,.library-bulk>label {flex:1 1 11rem;min-width:0}
+.library-bulk>span {align-self:center;font-size:.92rem}
+.library-tools input,.library-tools select,.library-bulk select {margin-bottom:0}
+.gallery {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr));gap:.8rem;align-items:start}
+.photo-card {margin:0;min-width:0}
+.photo-card>label,.inline-check,.library-bulk label:has(input[type=checkbox]) {display:flex;align-items:center;gap:.5rem;min-height:44px}
+.photo-card input[type=checkbox],.inline-check input[type=checkbox],.library-bulk input[type=checkbox] {width:1.25rem;height:1.25rem;flex:none;margin:0;accent-color:var(--accent)}
+.photo-card>img {aspect-ratio:4/3;object-fit:contain}
+.photo-actions button,.photo-actions a {font-size:.875rem;flex:1 1 auto}
+#photoExportImg {max-height:52dvh;object-fit:contain;touch-action:manipulation}
+#photoExportStatus {overflow-wrap:anywhere}
+.library-views {display:flex;gap:.45rem;margin-top:.85rem}
+.library-views [aria-pressed=true] {outline:1px solid var(--accent);color:var(--accent)}

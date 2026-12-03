@@ -1,0 +1,32 @@
+.tour-library-bar,.tour-toolbar { display:flex; flex-wrap:wrap; align-items:end; gap:.65rem; }
+.tour-library-bar { margin:.75rem 0 1.25rem; }
+.tour-library-bar label { flex-basis:100%; margin:0; }
+.tour-library-bar>select,.tour-library-bar form { flex:1 1 16rem; }
+.tour-library-bar form { display:flex; gap:.5rem; }
+.tour-library-bar form input { min-width:0; }
+.tour-library-bar button { white-space:nowrap; }
+.tour-workspace { min-width:0; width:100%; }
+#mapSphere .tour-workspace { display:flex; flex-direction:column; }
+#mapSphere #sceneFrame { order:-2; flex:none; }
+#mapSphere #sceneStatus { order:-1; }
+.tour-toolbar label { flex:1 1 10rem; min-width:0; margin:.25rem 0; }
+.tour-toolbar select { width:100%; }
+.tour-workspace #sceneMode { margin:.35rem 0; }
+.tour-workspace #sceneFrame { margin:.4rem 0; }
+.tour-workspace #panoView { height:clamp(18rem,65dvh,62rem); }
+#mapSphere .tour-workspace #panoView { height:var(--tour-view-height,clamp(13rem,49dvh,56rem)); }
+#mapWorkspace[data-focus="media"] { --tour-view-height:clamp(15rem,calc(100dvh - 13rem),100dvh); }
+.tour-workspace .sphere-canvas { width:100%; height:100%; }
+.tour-workspace #sceneFrame.placing .pnlm-dragfix { cursor:crosshair; }
+.tour-workspace #sceneFrame.placing { outline:2px solid #e8ad7e; }
+.tour-workspace #sceneFrame .aim { z-index:2; }
+.tour-workspace #sceneStatus { min-height:1.35em; }
+#panoView .pnlm-hotspot.geo-arrow,#panoView .pnlm-hotspot.geo-info { background:#084d53; box-shadow:0 2px 6px #000b; color:white; border:2px solid #fff; cursor:pointer; touch-action:none; }
+#panoView .pnlm-hotspot.geo-arrow { background:#c24f22; }
+#panoView .geo-arrow::before { content:'➜'; }
+#panoView .geo-info::before { content:'i'; }
+#panoView .tour-pin-label { visibility:visible; position:absolute; top:100%; left:50%; transform:translateX(-50%); margin-top:4px; background:#111e; border-radius:4px; font:600 13px/1.25 system-ui,sans-serif; padding:3px 6px; max-width:9rem; width:max-content; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; pointer-events:none; }
+#panoView .dragging { opacity:.78; cursor:grabbing; z-index:3; }
+.tour-workspace #sceneEditor details { margin:.8rem 0; }
+@media (min-width:800px) { .tour-workspace #panoView { height:min(72dvh,64rem); } }
+@media (max-width:620px) and (orientation:portrait) { #mapSphere .tour-workspace #panoView { height:var(--tour-view-height,clamp(12rem,38dvh,36rem)); } }

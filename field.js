@@ -1,50 +1,87 @@
 'use strict';
 
 let mapPreview = false, enteringMapPreview = false, cameraDevices = [], deviceKey = '', cameraFacing = 'environment';
-let savedFrames = 0, photoURL = '', previewPhotos = [], pendingLive = null;
+let photoURL = '', previewPhotos = [], pendingLive = null;
 const message = text => { $('photoStatus').textContent = text; };
 
-function go(destination) {
-  if (archiveBusy || tours.busy || saving) {
-    if (screen !== destination) alert('Дождитесь сохранения текущих материалов.');
-    return;
-  }
-  if (screen === 'photo' && draft && destination !== 'photo') { reviewDraft(); return; }
-  let next = destination;
-  if (['photo','archive','panorama','scene'].includes(next) && !project()) next = 'projects';
-  if (screen === 'photo' && next !== 'photo') {
-    stopCamera(); stopGPS(); stopOrientation();
-    for (const key of ['caption','notes','address']) $(key).value = '';
-  }
-  if (screen === 'scene' && next !== 'scene') tours.close();
-  if (screen === 'map') mapUI.close();
-  if (screen === 'gallery') clearGallery();
-  if (screen === 'links') previewPhotos = [];
-  mapPreview = next === 'map' && enteringMapPreview;
-  enteringMapPreview = false;
-  screen = next;
-  document.documentElement.classList.toggle('camera-mode',next === 'photo');
-  $('map').classList.toggle('map-preview',mapPreview);
-  $('mapPreviewLabel').hidden = !mapPreview;
-  $('closeMapPreview').hidden = !mapPreview;
-  document.querySelectorAll('main>section').forEach(el => { el.hidden = el.id !== next; });
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.go === next));
-  renderProjects(); window.scrollTo(0,0);
-  switch (next) {
-    case 'home': refreshHome(); break;
-    case 'gallery': renderGallery(); break;
-    case 'archive': showArchive(); break;
-    case 'map': mapUI.open(); break;
-    case 'panorama': tours.library(); break;
-    case 'storage': showStorage(); break;
-    case 'links': showLinks(); break;
-    case 'photo':
-      savedFrames = 0; deviceKey = ''; cameraFacing = 'environment';
-      startCamera(); startGPS();
-      break;
+const navigation = [];
+let navigationProject = active, navigationToken = 0;
+function capturePage() {
+  const section = $(screen);
+  return {screen,project:active,scroll:window.scrollY,preview:mapPreview,
+    map:screen==='map'?mapUI.snapshotView():null,
+    scrollAreas:[...section.querySelectorAll('[id]')].filter(el=>el.scrollTop).map(el=>[el.id,el.scrollTop]),
+    focus:section.contains(document.activeElement)?document.activeElement?.id:null};
+}
+function syncBackButton() {
+  $('appBack').hidden=screen==='home' || screen==='photo';
+  const back=tg?.BackButton;
+  if (tg?.isVersionAtLeast?.('6.1') && (tg.initData || tg.platform!=='unknown')) {
+    try { if(screen==='home')back?.hide();else back?.show(); } catch {}
   }
 }
-
+function navBack() {
+  const entry=navigation.at(-1);
+  go(entry?.screen||'home',{back:true,restore:entry});
+}
+$('appBack').onclick=navBack;
+$('leaveCamera').onclick=navBack;
+$('closeMapPreview').onclick=navBack;
+function go(destination,options={}) {
+  if (archiveBusy || libraryState.moving || tours.busy || saving || mapUI.busy) {
+    if (screen!==destination || options.back) alert('Дождитесь сохранения текущих материалов.');
+    return false;
+  }
+  if(screen==='photo' && draft && destination!=='photo'){reviewDraft();return false}
+  let next=destination;
+  if(['photo','archive','panorama','scene'].includes(next) && !project())next='projects';
+  const projectChanged=navigationProject!==active;
+  if(projectChanged){navigation.length=0;navigationProject=active}
+  const restore=options.restore?.project===active?options.restore:null;
+  if(options.back){if(navigation.length)navigation.pop()}
+  else if(!projectChanged && (next!==screen || options.newView)){
+    navigation.push(capturePage());if(navigation.length>100)navigation.shift();
+  }
+  if(next==='home' && !options.back)navigation.length=0;
+  if(screen==='photo' && next!=='photo')leaveCameraSession();
+  if(screen==='scene' && next!=='scene')tours.close();
+  if(screen==='map')mapUI.close();
+  if(screen==='gallery' && next!=='gallery')clearGallery();
+  if(screen==='links')previewPhotos=[];
+  mapPreview=next==='map' && !!(restore?.preview || options.preview || enteringMapPreview);
+  enteringMapPreview=false;
+  screen=next;const token=++navigationToken;
+  document.documentElement.classList.toggle('camera-mode',next==='photo');
+  $('map').classList.toggle('map-preview',mapPreview);
+  $('mapPreviewLabel').hidden=!mapPreview;$('closeMapPreview').hidden=!mapPreview;
+  document.querySelectorAll('main>section').forEach(el=>{el.hidden=el.id!==next});
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===next));
+  renderProjects();syncBackButton();window.scrollTo(0,0);
+  let work;
+  switch(next){
+    case 'home': work=refreshHome();break;
+    case 'gallery': work=renderGallery();break;
+    case 'archive': showArchive();break;
+    case 'map': work=mapUI.open(restore?.map);break;
+    case 'panorama': work=tours.library();break;
+    case 'storage': work=showStorage();break;
+    case 'links': work=showLinks();break;
+    case 'photo': enterCameraSession();break;
+  }
+  if(restore)Promise.resolve(work).then(()=>requestAnimationFrame(()=>{
+    if(token!==navigationToken)return;
+    for(const [key,y] of restore.scrollAreas||[])if($(key))$(key).scrollTop=y;
+    if(restore.focus)$(restore.focus)?.focus({preventScroll:true});
+    window.scrollTo(0,restore.scroll);
+  }));
+  return true;
+}
+window.openTourWorkspace=(key,{readOnly=false}={})=>{
+  if(archiveBusy||tours.busy||saving||mapUI.busy)return false;
+  pendingPhotoId=key;
+  if(!go('map',{newView:screen==='map',preview:readOnly})){pendingPhotoId=null;return false}
+  return true;
+};
 function openMapPreview() { enteringMapPreview = true; go('map'); }
 $('previewMap').onclick = openMapPreview;
 $('previewTour').onclick = () => tours.previewTour('links');
@@ -52,11 +89,8 @@ async function refreshHome() {
   const pid = active;
   if (!project()) { $('homeStatus').textContent = 'Создайте проект для съёмки и импорта.'; return; }
   try {
-    const d = await db();
-    const [photos, scenes] = await Promise.all([
-      new Promise((ok,no) => { const r = d.transaction('photos').objectStore('photos').index('projectId').count(pid); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }),
-      tourStore.list(pid)
-    ]);
+    const [records, scenes] = await Promise.all([getPhotos(pid),tourStore.list(pid)]);
+    const photos=records.length;
     if (active === pid && screen === 'home') $('homeStatus').textContent = photos + ' фото · ' + scenes.length + ' панорам · На устройстве';
   } catch (e) { if (active === pid) $('homeStatus').textContent = 'Ошибка чтения хранилища: ' + e.message; }
 }
@@ -65,10 +99,11 @@ async function showStorage() {
   el.textContent = project() ? 'Подсчёт материалов…' : 'Выберите проект';
   if (!project()) return;
   try {
-    const [photos, scenes] = await Promise.all([getPhotos(pid),tourStore.list(pid)]);
+    const [photos, scenes] = await Promise.all([getPhotos(pid,{includeTrash:true}),tourStore.list(pid)]);
     if (pid !== active || screen !== 'storage') return;
-    const bytes = photos.reduce((n,r) => n + (r.original?.size||0) + (r.archive ? 0 : r.marked?.size||0),0) + scenes.reduce((n,s) => n+s.bytes,0);
-    el.textContent = project().name + ' · ' + photos.length + ' фото · ' + scenes.length + ' панорам · Объём изображений около ' + (bytes/1048576).toFixed(1) + ' МБ.';
+    const bytes = photos.reduce((n,r) => n + photoBytes(r),0) + scenes.reduce((n,s) => n+s.bytes,0);
+    const inTrash=photos.filter(r=>r.trashedAt).length;
+    el.textContent = project().name + ' · ' + (photos.length-inTrash) + ' фото · ' + inTrash + ' в корзине · ' + scenes.length + ' панорам · Объём изображений около ' + (bytes/1048576).toFixed(1) + ' МБ.';
   } catch (e) { el.textContent = 'Ошибка чтения: ' + e.message; }
 }
 async function showLinks() {
@@ -93,143 +128,250 @@ function lightbox(record) {
   photoURL = URL.createObjectURL(record.marked || record.original);
   $('lightboxImage').src = photoURL;
   $('lightboxTitle').textContent = record.caption || record.originalName || 'Снимок';
-  $('lightboxMeta').textContent = [record.notes,record.address,...metaLines(record)].filter(Boolean).join(' · ');
+  $('lightboxMeta').textContent = [record.notes,record.addressEnabled===false?'':record.address,...metaLines(record)].filter(Boolean).join(' · ');
   $('photoLightbox').showModal();
 }
 $('previewPhotoBtn').onclick = () => lightbox(previewPhotos.find(r => r.id === $('previewPhotoSelect').value));
 $('photoLightbox').onclose = () => { $('lightboxImage').removeAttribute('src'); URL.revokeObjectURL(photoURL); photoURL = ''; };
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => $(b.dataset.close).close(); });
 $('cameraOptions').onclick = () => $('cameraSettings').showModal();
+$('addressEnabled').onchange=()=>{ $('address').disabled=!$('addressEnabled').checked; };
+$('reviewAddressEnabled').onchange=()=>{ $('reviewAddress').disabled=!$('reviewAddressEnabled').checked; clearStamp(); };
+$('levelBtn').onclick=()=>startOrientation(true);
 
 function setupTelegram() {
   if (!tg?.initData && (!tg?.platform || tg.platform === 'unknown')) return;
   $('exitApp').hidden = false;
+  if(tg.isVersionAtLeast?.('6.1')){try{tg.BackButton?.onClick(navBack)}catch{}}
   if (tg.isVersionAtLeast?.('7.7')) { try { tg.disableVerticalSwipes?.(); } catch {} }
   if (tg.isVersionAtLeast?.('8.0')) { try { tg.requestFullscreen?.(); } catch {} }
   $('exitApp').onclick = () => {
-    if (saving || tours.busy || archiveBusy) { alert('Дождитесь сохранения материалов.'); return; }
+    if (saving || tours.busy || archiveBusy || libraryState.moving || mapUI.busy) { alert('Дождитесь сохранения материалов.'); return; }
     tg.close();
   };
 }
 
-function stopCamera() {
-  cameraEpoch++; opening = false;
-  stream?.getTracks().forEach(t => t.stop()); stream = null;
-  $('video').srcObject = null; $('video').hidden = true; $('shutter').hidden = true;
-  $('zoomWrap').hidden = $('flipCamera').hidden = true;
-  $('cameraBtn').hidden = false; $('cameraBtn').disabled = false;
+let activeCameraSession = false, cameraPicker = false, readingCameraFile = false, appSuspended = false, mutedTimer, pickingEpoch = 0;
+let cameraShelfVersion = 0, thumbURL = '', lastPhoto = null;
+const canRunCamera = () => activeCameraSession && screen === 'photo' && !document.hidden && !appSuspended && !cameraPicker && !draft;
+function enterCameraSession() {
+  activeCameraSession=true; appSuspended=false; cameraPicker=false; deviceKey=''; cameraFacing='environment';
+  $('address').disabled=!$('addressEnabled').checked; message('');
+  refreshCameraShelf(); resumeCameraSession();
 }
-async function startCamera() {
-  if (opening || stream || screen !== 'photo') return;
-  if (!navigator.mediaDevices?.getUserMedia) { message('Используйте системную камеру или выберите файл.'); return; }
-  const epoch = ++cameraEpoch; opening = true; $('cameraBtn').disabled = true;
-  message('Открывается камера…');
-  const target = deviceKey ? {deviceId:{exact:deviceKey}} : {facingMode:{ideal:cameraFacing}};
+function leaveCameraSession() {
+  activeCameraSession=false; cameraPicker=false; appSuspended=false; pickingEpoch++; cameraShelfVersion++; fileMeta=null;
+  stopCamera(); stopGPS(); stopOrientation(); releaseThumbnail();
+  for (const key of ['caption','notes','address']) $(key).value='';
+  $('addressEnabled').checked=true; $('address').disabled=false;
+}
+function suspendCameraSession() {
+  if(!activeCameraSession)return;
+  stopCamera(); stopGPS(); stopOrientation();
+}
+function resumeCameraSession() {
+  if(!canRunCamera())return;
+  if(stream && (!stream.active || stream.getVideoTracks()[0]?.readyState==='ended'))stopCamera();
+  if(!stream && !opening)startCamera();
+  if(!gpsMode)startGPS();
+  if(!orientationStarted)startOrientation(false);
+  framePreview();
+}
+document.addEventListener('visibilitychange',()=>{ if(document.hidden)suspendCameraSession(); else resumeCameraSession(); });
+window.addEventListener('pagehide',suspendCameraSession);
+window.addEventListener('pageshow',resumeCameraSession);
+try {
+  tg?.onEvent?.('deactivated',()=>{appSuspended=true;suspendCameraSession()});
+  tg?.onEvent?.('activated',()=>{appSuspended=false;resumeCameraSession()});
+} catch {}
+function releaseThumbnail() {
+  lastPhoto=null;
+  $('lastFrameImage').removeAttribute('src'); $('lastFrameImage').hidden=true; $('lastFrame').disabled=true;
+  if(thumbURL)URL.revokeObjectURL(thumbURL); thumbURL='';
+}
+async function refreshCameraShelf() {
+  const pid=active, version=++cameraShelfVersion;
   try {
-    const s = await navigator.mediaDevices.getUserMedia({video:{...target,width:{ideal:1920},height:{ideal:1080}},audio:false});
-    if (epoch !== cameraEpoch || screen !== 'photo') { s.getTracks().forEach(t => t.stop()); return; }
-    stream = s; $('video').srcObject = s; $('video').hidden = false; await $('video').play();
-    if (epoch !== cameraEpoch) return;
-    const track = s.getVideoTracks()[0], settings = track.getSettings?.() || {};
-    deviceKey = settings.deviceId || deviceKey;
-    cameraFacing = settings.facingMode || cameraFacing;
-    $('shutter').hidden = false; $('cameraBtn').hidden = true;
-    framePreview();
-    message('Кадры сохраняются в проект. Компас можно включить в настройках.');
-    const limits = track.getCapabilities?.().zoom;
-    if (limits && finite(limits.min) && limits.max > limits.min) {
-      const input = $('cameraZoom');
-      input.min = limits.min; input.max = limits.max; input.step = limits.step || .1;
-      input.value = settings.zoom ?? limits.min; $('zoomValue').value = input.value + '×'; $('zoomWrap').hidden = false;
+    const database=await db();
+    const [count,latest]=await new Promise((ok,no)=>{
+      const tx=database.transaction('photos'), index=tx.objectStore('photos').index('projectId');
+      let count=0, newest=null, date='';
+      const scan=index.openCursor(IDBKeyRange.only(pid));
+      scan.onsuccess=()=>{
+        const cursor=scan.result;if(!cursor)return;
+        const item=cursor.value;
+        if(!item.trashedAt) {
+          count++;
+          const key=String(item.addedAt||item.time||'');
+          if(!newest||date<=key){newest=item;date=key}
+        }
+        cursor.continue();
+      };
+      tx.oncomplete=()=>ok([count,newest]); tx.onabort=()=>no(tx.error||Error('Не удалось прочитать фотографии'));
+    });
+    if(version!==cameraShelfVersion||screen!=='photo'||pid!==active)return;
+    releaseThumbnail(); $('projectPhotoCount').textContent=count; $('lastFrame').setAttribute('aria-label','Последняя фотография. Снимков в проекте: '+count);
+    if(latest && (latest.marked||latest.original)) {
+      lastPhoto=latest; thumbURL=URL.createObjectURL(latest.marked||latest.original);
+      $('lastFrameImage').src=thumbURL; $('lastFrameImage').hidden=false; $('lastFrame').disabled=false;
     }
-    try { const devices = await navigator.mediaDevices.enumerateDevices(); if (epoch === cameraEpoch) {
-      cameraDevices = devices.filter(d => d.kind === 'videoinput' && d.deviceId);
-      $('flipCamera').hidden = cameraDevices.length < 2;
-    } } catch {}
-  } catch (e) {
-    if (epoch === cameraEpoch) { stopCamera(); deviceKey = ''; message('Камера недоступна. Можно повторить, открыть системную камеру или выбрать файл. ' + e.message); }
-  } finally { if (epoch === cameraEpoch) { opening = false; $('cameraBtn').disabled = false; } }
+  } catch(e) { if(version===cameraShelfVersion&&screen==='photo'){$('projectPhotoCount').textContent='—';message('Архив не прочитан. '+e.message)} }
 }
-$('cameraBtn').onclick = startCamera;
-$('flipCamera').onclick = () => {
-  if (saving || cameraDevices.length < 2) return;
-  const i = cameraDevices.findIndex(d => d.deviceId === deviceKey);
-  deviceKey = cameraDevices[(i+1)%cameraDevices.length].deviceId;
-  stopCamera(); startCamera();
+$('lastFrame').onclick=()=>{if(lastPhoto)lightbox(lastPhoto)};
+function stopCamera() {
+  cameraEpoch++; opening=false; clearTimeout(mutedTimer);
+  const old=stream; stream=null;
+  old?.getTracks().forEach(t=>{ t.onended=t.onmute=t.onunmute=null; t.stop(); });
+  $('video').srcObject=null; $('video').hidden=true; $('shutter').hidden=true;
+  $('zoomWrap').hidden=$('flipCamera').hidden=true;
+  $('cameraBtn').hidden=false; $('cameraBtn').disabled=false;
+}
+async function startCamera(switchFacing=false) {
+  if(opening||stream||!canRunCamera())return;
+  if(!navigator.mediaDevices?.getUserMedia){message('Используйте системную камеру или выберите файл в настройках.');return}
+  const epoch=++cameraEpoch; opening=true; $('cameraBtn').disabled=true; message('Открывается камера…');
+  const current=()=>epoch===cameraEpoch&&canRunCamera();
+  const acquire=target=>navigator.mediaDevices.getUserMedia({video:{...target,width:{ideal:1920},height:{ideal:1440}},audio:false});
+  try {
+    let source;
+    if(switchFacing) {
+      try { source=await acquire({facingMode:{exact:cameraFacing}}); }
+      catch(e) { if(!['NotFoundError','OverconstrainedError','TypeError'].includes(e.name))throw e; }
+    }
+    if(!source && current()) {
+      try { source=await acquire(deviceKey ? {deviceId:{exact:deviceKey}} : {facingMode:{ideal:cameraFacing}}); }
+      catch(e) {
+        if(!deviceKey||!current()||!['NotFoundError','OverconstrainedError'].includes(e.name))throw e;
+        deviceKey=''; source=await acquire({facingMode:{ideal:cameraFacing}});
+      }
+    }
+    if(!current()){source?.getTracks().forEach(t=>t.stop());return}
+    stream=source; const video=$('video');video.srcObject=source;video.hidden=false;await video.play();
+    if(!current())return;
+    const track=source.getVideoTracks()[0], settings=track.getSettings?.()||{};
+    deviceKey=settings.deviceId||deviceKey; cameraFacing=settings.facingMode||cameraFacing;
+    track.onended=()=>{if(current()){stopCamera();resumeCameraSession()}};
+    track.onmute=()=>{clearTimeout(mutedTimer);mutedTimer=setTimeout(()=>{if(current()&&track.muted){stopCamera();message('Камера приостановлена. Перезапустите её.')}},3500)};
+    track.onunmute=()=>{clearTimeout(mutedTimer);if(current())video.play().catch(()=>{stopCamera();message('Перезапустите камеру.')})};
+    $('shutter').hidden=false; $('cameraBtn').hidden=true;message('');framePreview();
+    const limits=track.getCapabilities?.().zoom;
+    if(limits && finite(limits.min)&&limits.max>limits.min){
+      const input=$('cameraZoom');input.min=limits.min;input.max=limits.max;input.step=limits.step||.1;
+      input.value=settings.zoom??limits.min;$('zoomValue').value=input.value+'×';$('zoomWrap').hidden=false;
+    }
+    try{
+      const devices=await navigator.mediaDevices.enumerateDevices();if(!current())return;
+      cameraDevices=devices.filter(d=>d.kind==='videoinput'&&d.deviceId);
+      $('flipCamera').hidden=cameraDevices.length<2;
+    }catch{}
+  }catch(e){if(epoch===cameraEpoch){stopCamera();message('Камера недоступна. Проверьте разрешение или откройте системную камеру в настройках. '+e.message)}}
+  finally{if(epoch===cameraEpoch){opening=false;$('cameraBtn').disabled=false}}
+}
+$('cameraBtn').onclick=()=>{if(!readingCameraFile){cameraPicker=false;stopCamera();resumeCameraSession()}};
+$('flipCamera').onclick=()=>{
+  if(saving||cameraDevices.length<2)return;
+  const prev=deviceKey, other=cameraFacing==='user'?'environment':'user';
+  const pattern=other==='user'?/front|face|user|передн|фронт/i:/back|rear|environment|задн|основн/i;
+  const target=cameraDevices.find(d=>d.deviceId!==prev&&pattern.test(d.label))||cameraDevices[(cameraDevices.findIndex(d=>d.deviceId===prev)+1)%cameraDevices.length];
+  const known=['user','environment'].includes(stream?.getVideoTracks()[0]?.getSettings?.().facingMode);
+  deviceKey=target.deviceId;cameraFacing=other;
+  stopCamera();startCamera(known);
 };
-$('cameraZoom').onchange = async e => {
-  const track = stream?.getVideoTracks()[0]; if (!track?.applyConstraints) return;
-  const value = Number(e.target.value);
-  try { await track.applyConstraints({advanced:[{zoom:value}]}); }
-  catch { message('Этот уровень зума недоступен.'); }
-  if (stream?.getVideoTracks()[0] === track) {
-    $('cameraZoom').value = track.getSettings().zoom ?? value;
-    $('zoomValue').value = $('cameraZoom').value + '×';
+$('cameraZoom').onchange=async e=>{
+  const track=stream?.getVideoTracks()[0];if(!track?.applyConstraints)return;
+  try{await track.applyConstraints({advanced:[{zoom:Number(e.target.value)}]})}catch{message('Этот уровень зума недоступен.')}
+  if(stream?.getVideoTracks()[0]===track){
+    const value=track.getSettings().zoom;
+    if(finite(value)){e.target.value=value;$('zoomValue').value=value+'×'}
   }
 };
-function framePreview() {
-  const v = $('video'), frame = $('viewfinder');
-  if (!v.videoWidth) return;
-  const angle = autoVideoRotation(v.videoWidth,v.videoHeight);
-  const swap = Math.abs(angle)%180 === 90;
-  v.style.width = (swap ? frame.clientHeight : frame.clientWidth) + 'px';
-  v.style.height = (swap ? frame.clientWidth : frame.clientHeight) + 'px';
-  v.style.transform = 'translate(-50%, -50%) rotate(' + angle + 'deg)';
+function framePreview(){
+  if(screen!=='photo')return;
+  const frame=$('viewfinder'), v=$('video'), app=$('photo');
+  const display=normalAngle(screenAngle());
+  const held=matchMedia('(pointer:coarse)').matches && Math.abs(display)===90 && innerWidth>innerHeight;
+  const width=app.clientWidth, height=app.clientHeight;
+  app.style.setProperty('--controls-width',(held?height:width)+'px');
+  app.style.setProperty('--controls-height',(held?width:height)+'px');
+  app.style.setProperty('--controls-angle',(held?-display:0)+'deg');
+  const pose=cameraAttitude&&Date.now()-cameraAttitude.timestamp<15000?cameraAttitude:null;
+  const roll=pose?normalAngle(pose.angle-lastRoll):0;
+  $('levelGauge').hidden=!pose;
+  $('levelGauge').classList.toggle('aligned',!!pose&&Math.abs(roll)<=2);
+  app.style.setProperty('--horizon-angle',(-roll)+'deg');
+  app.style.setProperty('--camera-icon-angle',(pose?-lastRoll:held?display:0)+'deg');
+  $('levelBtn').textContent=pose?'Горизонт '+Math.round(roll)+'°':'Горизонт';
+  if(!v.videoWidth)return;
+  const angle=videoDisplayRotation(v.videoWidth,v.videoHeight);
+  const swapped=Math.abs(angle)%180===90;
+  v.style.width=(swapped?frame.clientHeight:frame.clientWidth)+'px';
+  v.style.height=(swapped?frame.clientWidth:frame.clientHeight)+'px';
+  v.style.transform='translate(-50%,-50%) rotate('+angle+'deg)';
 }
-if (window.ResizeObserver) new ResizeObserver(framePreview).observe($('viewfinder'));
-window.addEventListener('resize',framePreview);
-$('video').addEventListener('resize',framePreview);
-function makeFrame(v, angle) {
-  const w = v.videoWidth, h = v.videoHeight;
-  const whole = document.createElement('canvas'); whole.width=w; whole.height=h;
-  whole.getContext('2d').drawImage(v,0,0,w,h);
-  const swap = Math.abs(angle)%180 === 90, rw = swap?h:w, rh = swap?w:h;
-  const cropped = document.createElement('canvas');
-  cropped.width = Math.max(1,Math.floor(Math.min(rw,rh*16/9)));
-  cropped.height = Math.max(1,Math.round(cropped.width*9/16));
-  const ctx = cropped.getContext('2d');
-  ctx.translate(cropped.width/2,cropped.height/2); ctx.rotate(angle*Math.PI/180);
-  ctx.drawImage(whole,-w/2,-h/2);
-  return {whole,cropped};
-}
+if(window.ResizeObserver)new ResizeObserver(framePreview).observe($('viewfinder'));
+window.addEventListener('resize',framePreview);window.addEventListener('orientationchange',framePreview);$('video').addEventListener('resize',framePreview);
 function setSaving(value) {
   saving = value;
   for (const k of ['shutter','flipCamera','fileBtn','importPhoto','cameraOptions','leaveCamera','discardDraft']) $(k).disabled = value;
   $('saveBtn').disabled = value || !draft;
 }
-async function saveFrame(d, original, labels) {
-  const marked = await stamp(d,labels.caption,labels.notes,labels.address);
-  await putPhoto({...d.meta,...labels,stampVersion:9,rotation:d.rotation||0,original,originalName:d.name,marked});
+async function saveFrame(d,original,labels) {
+  const meta={...d.meta,...labels};
+  const marked=await stamp({...d,meta},labels.caption,labels.notes,labels.address);
+  const record={...meta,stampVersion:10,rotation:d.rotation||0,original,originalName:d.name,marked};
+  const result=await putPhoto(record);
+  refreshCameraShelf();
+  return result;
 }
-const labelsNow = () => ({caption:$('caption').value.trim(),notes:$('notes').value.trim(),address:$('address').value.trim()});
-$('shutter').onclick = async () => {
-  const v = $('video');
-  if (saving || !stream || !v.videoWidth || !v.videoHeight || !project()) return;
+function photoSavedMessage(result,projectName) {
+  if(result?.duplicate)return result.trashedAt?'Этот снимок в корзине фотоархива. Его можно восстановить.':'Этот снимок уже есть в проекте.';
+  return 'Снимок сохранён в «'+projectName+'».';
+}
+const labelsNow=()=>({caption:$('caption').value.trim(),notes:$('notes').value.trim(),address:$('address').value.trim(),addressEnabled:$('addressEnabled').checked});
+$('shutter').onclick=async()=>{
+  const v=$('video');
+  if(saving||!stream||!v.videoWidth||!v.videoHeight||!project())return;
   setSaving(true);
-  try {
-    const meta = snapshot('camera'), labels = labelsNow();
-    const track = stream.getVideoTracks()[0], facing = track.getSettings?.().facingMode || cameraFacing;
-    if (facing === 'user' && meta.heading?.kind === 'axis') meta.heading.value = (meta.heading.value+180)%360;
-    meta.coordinateSource = meta.gps ? 'camera_snapshot' : 'unassigned';
-    const angle = autoVideoRotation(v.videoWidth,v.videoHeight);
-    const {whole,cropped} = makeFrame(v,angle);
-    const [original,blob] = await Promise.all([canvasBlob(whole),canvasBlob(cropped)]);
-    const d = {meta,blob,rotation:0,name:'GEO_' + meta.id + '.jpg'};
-    try { await saveFrame(d,original,labels); savedFrames++; message('Сохранено в «' + meta.projectName + '» · ' + savedFrames + (meta.gps?' · На карте':' · Без координат')); }
-    catch (e) {
-      pendingLive = {original,labels}; setDraft(blob,meta,d.name);
-      reviewDraft('Кадр ещё не сохранён. ' + e.message); message('Ошибка сохранения кадра.');
+  try{
+    const meta=snapshot('camera'),labels=labelsNow(),track=stream.getVideoTracks()[0];
+    if(track.getSettings?.().facingMode==='user'&&meta.heading?.kind==='axis')meta.heading.value=(meta.heading.value+180)%360;
+    meta.coordinateSource=meta.gps?'camera_snapshot':'unassigned';
+    const frame=document.createElement('canvas');frame.width=v.videoWidth;frame.height=v.videoHeight;
+    frame.getContext('2d').drawImage(v,0,0);
+    const rotation=autoVideoRotation(frame.width,frame.height);
+    const blob=await canvasBlob(frame);frame.width=frame.height=1;
+    const d={meta,blob,rotation,name:'GEO_'+meta.id+'.jpg'};
+    try{const result=await saveFrame(d,blob,labels);message(photoSavedMessage(result,meta.projectName))}
+    catch(e){
+      meta.autoRotation=rotation;pendingLive={original:blob,labels};setDraft(blob,meta,d.name);
+      reviewDraft('Кадр ещё не сохранён. '+e.message);message('Ошибка сохранения кадра.');
     }
-  } catch (e) { message('Не удалось получить кадр: ' + e.message); }
-  finally { setSaving(false); }
+  }catch(e){message('Не удалось получить кадр: '+e.message)}
+  finally{setSaving(false)}
 };
-$('fileBtn').onclick = () => { if (!saving) { stopCamera(); fileMeta = snapshot('system'); $('file').click(); } };
-$('importPhoto').onclick = () => { if (!saving) { stopCamera(); $('importFile').click(); } };
+function openCameraPicker(input){
+  if(saving||draft)return;
+  cameraPicker=true;pickingEpoch++;stopCamera();
+  if($('cameraSettings').open)$('cameraSettings').close();
+  if(input===$('file'))fileMeta=snapshot('system');
+  input.click();
+}
+function finishCameraPicker(){readingCameraFile=false;cameraPicker=false;resumeCameraSession()}
+for(const input of [$('file'),$('importFile')])input.addEventListener('cancel',finishCameraPicker);
+function recoverCancelledPicker(){
+  const epoch=pickingEpoch;
+  if(cameraPicker)setTimeout(()=>{if(epoch===pickingEpoch&&cameraPicker&&!readingCameraFile&&!$('file').files.length&&!$('importFile').files.length)finishCameraPicker()},700);
+}
+window.addEventListener('focus',recoverCancelledPicker);
+window.addEventListener('pageshow',recoverCancelledPicker);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)recoverCancelledPicker()});
+$('fileBtn').onclick=()=>openCameraPicker($('file'));$('importPhoto').onclick=()=>openCameraPicker($('importFile'));
 function reviewDraft(text='') {
   if (!draft) return;
   $('draftStatus').textContent = text || 'Проверьте поворот и подпись перед сохранением.';
   if (!$('draftReview').open) {
     const labels = pendingLive?.labels || labelsNow();
+    $('reviewAddressEnabled').checked=labels.addressEnabled!==false; $('reviewAddress').disabled=!$('reviewAddressEnabled').checked;
     $('reviewCaption').value = labels.caption; $('reviewAddress').value = labels.address; $('reviewNotes').value = labels.notes;
     $('draftReview').showModal();
   }
@@ -238,7 +380,7 @@ function clearDraft() {
   draft = null; pendingLive = null; clearStamp();
   if (previewURL) URL.revokeObjectURL(previewURL); previewURL = '';
   $('preview').removeAttribute('src'); $('preview').hidden = true;
-  $('draftReview').close();
+  $('draftReview').close(); resumeCameraSession();
 }
 for (const k of ['reviewCaption','reviewAddress','reviewNotes']) $(k).oninput = clearStamp;
 $('draftReview').oncancel = e => { e.preventDefault(); };
@@ -247,11 +389,28 @@ $('saveBtn').onclick = async () => {
   if (!draft || saving) return;
   const d = draft; setSaving(true);
   try {
-    const labels = {caption:$('reviewCaption').value.trim(),notes:$('reviewNotes').value.trim(),address:$('reviewAddress').value.trim()};
-    await saveFrame(d,pendingLive?.original || d.blob,labels);
-    clearDraft(); message('Снимок сохранён в «' + d.meta.projectName + '».');
+    const labels = {caption:$('reviewCaption').value.trim(),notes:$('reviewNotes').value.trim(),address:$('reviewAddress').value.trim(),addressEnabled:$('reviewAddressEnabled').checked};
+    const result=await saveFrame(d,pendingLive?.original || d.blob,labels);
+    clearDraft(); message(photoSavedMessage(result,d.meta.projectName));
   } catch (e) { $('draftStatus').textContent = 'Не удалось сохранить снимок: ' + e.message; }
   finally { setSaving(false); }
 };
+function prepareOffline() {
+  const output=$('offlineStatus');
+  if(!('serviceWorker' in navigator)){
+    output.textContent='Автономный перезапуск недоступен в этом браузере.';return;
+  }
+  output.textContent='Подготовка приложения для автономной работы…';
+  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(registration=>{
+    const report=()=>{
+      if(registration.active)output.textContent='Приложение готово к автономному запуску. Внешняя подложка требует интернета.';
+      else if(registration.installing?.state==='redundant' || !registration.installing)output.textContent='Автономная копия приложения пока недоступна.';
+    };
+    registration.installing?.addEventListener('statechange',report);
+    report();
+    navigator.serviceWorker.ready.then(()=>{output.textContent='Приложение готово к автономному запуску. Внешняя подложка требует интернета.'});
+  }).catch(()=>{output.textContent='Браузер не смог сохранить автономную копию приложения.'});
+}
 setupTelegram();
 go('home');
+prepareOffline();
