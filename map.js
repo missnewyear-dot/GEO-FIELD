@@ -28,7 +28,7 @@ const mapUI=(()=>{
  function lonlat(x,y){return [((x/256*360)%360+360)%360-180,Math.atan(Math.sinh(Math.PI*(1-2*y/256)))*180/Math.PI]}
  function screenXY(lon,lat){const [x,y]=projectXY(lon,lat),scale=2**zoom;let dx=x-center[0];dx-=Math.round(dx/256)*256;return [W/2+dx*scale,H/2+(y-center[1])*scale]}
  function setCenter(x,y){center=[((x%256)+256)%256,clamp(y,0,256)]}
- function resize(){const r=canvas.getBoundingClientRect();if(!r.width||!r.height)return;W=r.width;H=r.height;ratio=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(W*ratio);canvas.height=Math.round(H*ratio);draw()}
+ function resize(){const r=canvas.getBoundingClientRect();if(!r.width||!r.height)return;W=r.width;H=r.height;ratio=Math.min(devicePixelRatio||1,2);const w=Math.round(W*ratio),h=Math.round(H*ratio);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}draw()}
  function draw(){if(drawPending||screen!=='map')return;drawPending=true;requestAnimationFrame(()=>{drawPending=false;if(screen==='map')paint()})}
  function tile(z,x,y){const n=2**z,k=`${z}/${((x%n)+n)%n}/${y}`;let t=tileCache.get(k);if(!t){if(tileCache.size>=160){const first=tileCache.keys().next().value;tileCache.delete(first)}t=new Image();t.onload=()=>draw();t.onerror=()=>draw();tileCache.set(k,t);t.src=providers[base].url(z,((x%n)+n)%n,y)}return t}
  function paint(){ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,W,H);ctx.fillStyle='#19241e';ctx.fillRect(0,0,W,H);const scale=2**zoom;
@@ -204,7 +204,7 @@ const mapUI=(()=>{
      else undoByProject.set(p.projectId,{id:p.id,previous:p.gps,source:p.coordinateSource||p.gps?.source||'unassigned',after:result.gps,revision:result.revision});
      if(epoch!==run)return;
      photos=photos.map(r=>r.id===p.id?result:r);list();updateExport();
-     if(!selected || selected===p.id || !reversing)select(result,false,selected===p.id?tours.workspaceState():null);
+     if(selected===p.id)select(result,false,tours.workspaceState());else draw();
      $('moveStatus').textContent=reversing?'Перемещение отменено.':'Положение сохранено.';
    }catch(e){if(epoch===run)$('moveStatus').textContent='Ошибка сохранения. '+e.message}
    finally{changingPoint=false;$('undoMove').disabled=!undoByProject.has(active)}
@@ -231,12 +231,12 @@ const mapUI=(()=>{
    try{await movePoint(p,gps,src)}finally{$('pointSave').disabled=false;$('pointClear').disabled=false}}
   $('pointSave').onclick=()=>commit();$('pointClear').onclick=()=>{if(confirm('Удалить координаты из карты? Сам снимок останется.'))commit(true)};
  }
- function mapDB(){if(!dbp)dbp=new Promise((ok,no)=>{const r=indexedDB.open('geo-field-map',1);r.onupgradeneeded=()=>r.result.createObjectStore('boundaries',{keyPath:'projectId'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);r.onblocked=()=>no(Error('Хранилище границ заблокировано'))});dbp.catch(()=>{dbp=null});return dbp}
- async function boundaryRead(p){const d=await mapDB();return new Promise((ok,no)=>{const r=d.transaction('boundaries').objectStore('boundaries').get(p);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
+ function mapDB(){if(!dbp)dbp=new Promise((ok,no)=>{const r=indexedDB.open('geo-field-map',1);let abandoned=false;GF.watchOpen(r,no,()=>{abandoned=true},'map-db');r.onupgradeneeded=()=>{if(abandoned){r.transaction.abort();return;}r.result.createObjectStore('boundaries',{keyPath:'projectId'})};r.onsuccess=()=>{if(abandoned){r.result.close();return;}r.result.onversionchange=()=>{r.result.close();dbp=null};ok(r.result)};r.onerror=()=>no(r.error);r.onblocked=()=>{abandoned=true;no(Error('Хранилище границ заблокировано. Закройте другие окна.'))}});dbp.catch(()=>{dbp=null});return dbp}
+ async function boundaryRead(p){const d=await mapDB();return new Promise((ok,no)=>{const r=GF.watchTx(d.transaction('boundaries'),'boundary-read').objectStore('boundaries').get(p);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
  async function changeBoundary(pid,next,restoreIndex=null){
    const d=await mapDB();
    return new Promise((ok,no)=>{
-     const tx=d.transaction('boundaries','readwrite'), store=tx.objectStore('boundaries');
+     const tx=GF.watchTx(d.transaction('boundaries','readwrite'),'boundary-write'), store=tx.objectStore('boundaries');
      let result,failure;
      tx.oncomplete=()=>ok(result);tx.onabort=()=>no(failure||tx.error||Error('Сохранение отменено'));
      const read=store.get(pid);
@@ -276,7 +276,8 @@ const mapUI=(()=>{
    if(target)select(target,!state?.center,state?.viewer);
    if(state?.focus && (target||state.focus==='map'))focusPane(state.focus);
    if(state?.detailScroll)$('mapDetail').scrollTop=state.detailScroll;draw();}
- function close(){focusPane();tours.resetMapLink();run++;requestSeq++;clearSelection();$('mapMarkers').replaceChildren();$('exportPanel').hidden=true;base=false;tileCache.clear();pointers.clear();drag=null;gesture=null}
+ function close(){focusPane();tours.resetMapLink();run++;requestSeq++;clearSelection();$('mapMarkers').replaceChildren();$('mapPhotoList').replaceChildren();$('exportPanel').hidden=true;$('exportText').value='';pendingExport=null;base=false;for(const image of tileCache.values()){image.onload=image.onerror=null;}tileCache.clear();photos=[];shapes=[];positions=[];pointers.clear();drag=null;gesture=null;$('dragGhost')?.remove();for(const key of ['mapSavePhoto','pointOCR','pointSave','pointClear','pointCenter','mapConnectScene'])$(key).onclick=null;}
+ function back(){if(workspace.dataset.focus){focusPane();return true}if(placing){setPlacement(false);return true}if($('pointEditor').open){$('pointEditor').open=false;return true}if($('mapSettings').open){$('mapSettings').open=false;return true}if(selected||!$('mapDetail').hidden){clearSelection();draw();return true}return false;}
  function updateExport(){const noData=!photos.some(gpsOK)&&!shapes.length;$('exportGeoJSON').disabled=noData;$('exportKML').disabled=noData}
  function elements(n,name){return Array.from(n.getElementsByTagNameNS('*',name))}
  function direct(n,name){return [...n.children].find(x=>x.localName===name)}
@@ -358,6 +359,6 @@ $('exportGeoJSON').onclick=()=>prepareExport(JSON.stringify({type:'FeatureCollec
    return {center:center.slice(),zoom,selected,base,layers,percent:Number(divider.getAttribute('aria-valuenow')),settings:$('mapSettings').open,
      viewer:tours.workspaceState?.(),focus:workspace.dataset.focus,detailScroll:$('mapDetail').scrollTop};
  }
- return {open,close,snapshotView,selectById,resize,get busy(){return changingPoint}};
+ return {open,close,back,snapshotView,selectById,resize,get busy(){return changingPoint}};
 
 })();

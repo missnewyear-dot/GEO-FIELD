@@ -139,7 +139,7 @@ const tours = (() => {
     if (!pairs.size) box.textContent = 'Предложений для выбранного тура нет.';
   }
   async function imageSize(file) {
-    const bytes = async (p,n) => new DataView(await file.slice(p,p+n).arrayBuffer());
+    const bytes = async (p,n) => new DataView(await GF.wait(file.slice(p,p+n).arrayBuffer(),15000,'panorama-header'));
     const head = await bytes(0,32);
     if (head.byteLength < 12) throw Error('Пустой или повреждённый файл');
     if (head.getUint32(0) === 0x89504e47 && head.getUint32(4) === 0x0d0a1a0a && head.getUint32(12) === 0x49484452) {
@@ -190,7 +190,7 @@ const tours = (() => {
     let im;
     try {
       if (typeof createImageBitmap === 'function') {
-        try { im=await createImageBitmap(file,{resizeWidth:4096,resizeQuality:'high'}); } catch {}
+        try { im=await GF.wait(createImageBitmap(file,{resizeWidth:4096,resizeQuality:'high'}),25000,'panorama-bitmap',bitmap=>bitmap?.close()); } catch {}
       }
       if (!im) {
         if (w*h>32e6) throw Error('Устройство не поддерживает уменьшение этой сферы. Экспортируйте копию 4096 × 2048.');
@@ -221,10 +221,11 @@ const tours = (() => {
     const files = Array.from(e.target.files), pid = active;
     if (!files.length || !project() || busy) return;
     busy = true; e.target.disabled = true; $('panoResults').replaceChildren();
-    const first = Date.now(); let successes = 0, skipped = 0, failed = 0;
+    const first = Date.now(),epoch=GF.epoch; let successes = 0, skipped = 0, failed = 0;
     try {
       const importRoute = selected(pid,await tourStore.routes(pid)).id;
       for (const [i,file] of files.entries()) {
+         if(epoch!==GF.epoch)break;
         $('panoImportStatus').textContent = 'Импорт ' + (i+1) + ' из ' + files.length;
         const line = document.createElement('div');
         try {
@@ -238,7 +239,7 @@ const tours = (() => {
     finally {
       busy = false; $('panoFiles').value = ''; $('panoFiles').disabled = false;
       await library();
-      $('panoImportStatus').textContent = 'Сохранено: ' + successes + ' · Повторы: ' + skipped + ' · Ошибки: ' + failed;
+      $('panoImportStatus').textContent = 'Сохранено: ' + successes + ' · Повторы: ' + skipped + ' · Ошибки: ' + failed+(epoch!==GF.epoch?' · Очередь остановлена.':'');
     }
   };
   function setPlacement(value) {
@@ -249,7 +250,7 @@ const tours = (() => {
   function close() {
     revision++; ready = false; current = null; setPlacement(null);
     cancelAnimationFrame(raf); panel?.onView?.(null);
-    if (releaseViewer) releaseViewer();
+    if(releaseViewer){try{releaseViewer()}catch(e){GF.log('viewer-release-error',e)}}
     releaseViewer = viewer = null;
     $('panoView').replaceChildren();
   }
@@ -404,7 +405,7 @@ const tours = (() => {
     const calibrated = !!current.northSource && !/магнит|неизвест/.test(current.northSource);
     let lastYaw, lastFov;
     const draw = () => {
-      if (token !== revision) return;
+      if (token !== revision||!viewer||document.hidden){if(token===revision&&viewer)raf=requestAnimationFrame(draw);return;}
       const yaw = viewer.getYaw(), hfov = viewer.getHfov();
       if (lastYaw !== yaw || lastFov !== hfov) {
         lastYaw = yaw; lastFov = hfov;
@@ -455,21 +456,22 @@ const tours = (() => {
         ...(view || node?.view || current.view),hotSpots:hotSpots(node),
         strings:{loadingLabel:'Загрузка…',loadButtonLabel:'Открыть',webGLError:'Устройству требуется поддержка WebGL.'}});
       viewer = instance; listenForPlacement(host,instance);
-      let settled = false, disposed = false;
+      let disposed = false,loadTimer;
       const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (ready && token === revision) instance.resize(); }) : null;
       observer?.observe(host);
       const dispose = () => {
         if (disposed) return;
-        disposed = true; observer?.disconnect(); instance.stopOrientation(); instance.destroy(); URL.revokeObjectURL(url);
+        disposed=true;clearTimeout(loadTimer);observer?.disconnect();try{instance.stopOrientation();}catch{}try{instance.destroy();}finally{URL.revokeObjectURL(url);}
       };
-      releaseViewer = () => { observer?.disconnect(); if (settled) dispose(); else host.remove(); };
+      releaseViewer=dispose;
+      loadTimer=setTimeout(()=>{if(token===revision&&!disposed){GF.log('panorama-timeout');dispose();viewer=null;ready=false;enableAim(false);status('Панорама не загрузилась. Выберите её снова.');}},30000);
       instance.on('load',() => {
-        settled = true; if (token !== revision) { dispose(); return; }
+        clearTimeout(loadTimer); if (token !== revision||disposed) { dispose(); return; }
         ready = true; enableAim(!preview); trackBearing(token);
         status(message || (preview ? 'Нажимайте на стрелки для перехода.' : 'Стрелки и метки можно перемещать прямо на сфере.'));
       });
       instance.on('error',() => {
-        settled = true; if (token !== revision) { dispose(); return; }
+        clearTimeout(loadTimer); if (token !== revision||disposed) { dispose(); return; }
         ready = false; enableAim(false); status('Не удалось показать сферу. Проверьте поддержку WebGL. Оригинал сохранён.');
       });
     } catch (e) { if (token === revision) { if (url && !releaseViewer) URL.revokeObjectURL(url); status(errorText(e)); } }

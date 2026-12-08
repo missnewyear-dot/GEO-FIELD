@@ -4,10 +4,10 @@
 // Telegram launch parameters are deliberately outside the cache key space.
 const scope = self.registration.scope;
 const prefix = 'geo-field-shell:' + new URL(scope).pathname + ':';
-const cacheName = prefix + '0.10.1';
+const cacheName = prefix + '0.10.1-stability-1';
 const paths = ['index.html','field.css','workspace.css','camera.css','tour-ui.css','photo-library.css',
-  'field.js','map.js','photo-library.js','tours.js','tour-store.js','vendor/pannellum/pannellum.css',
-  'vendor/pannellum/pannellum.js'];
+  'stability.js','field.js','map.js','photo-library.js','tours.js','tour-store.js','vendor/pannellum/pannellum.css',
+  'pannellum-stable.js'];
 const urls = new Set(paths.map(p=>new URL(p,scope).href));
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll([...urls].map(url=>new Request(url,{cache:'reload'})))));
@@ -18,6 +18,7 @@ self.addEventListener('activate', event => {
     await self.clients.claim();
   })());
 });
+self.addEventListener('message',event=>{if(event.data==='GEO_ACTIVATE_UPDATE')event.waitUntil(self.skipWaiting())});
 self.addEventListener('fetch', event => {
   const request = event.request;
   if(request.method!=='GET')return;

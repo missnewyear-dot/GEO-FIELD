@@ -51,13 +51,14 @@ function db() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((ok,no) => {
     const request = indexedDB.open('geo-field-local',2);
-    let abandoned = false;
+    let abandoned = false;GF.watchOpen(request,no,()=>{abandoned=true},'photo-db');
     request.onblocked = () => {
       abandoned = true;
       no(Error('Закройте другие вкладки GEO FIELD, затем повторите открытие архива.'));
     };
     request.onerror = () => no(request.error);
     request.onupgradeneeded = () => {
+      if(abandoned){request.transaction.abort();return;}
       const database = request.result, tx = request.transaction;
       let photos;
       if (!database.objectStoreNames.contains('photos')) {
@@ -98,7 +99,7 @@ function db() {
 async function photoRead(read) {
   const database = await db();
   return new Promise((ok,no) => {
-    const request = read(database.transaction('photos').objectStore('photos'));
+    const request = read(GF.watchTx(database.transaction('photos'),'photo-read').objectStore('photos'));
     request.onsuccess = () => ok(request.result);
     request.onerror = () => no(request.error);
   });
@@ -110,6 +111,7 @@ async function getPhotos(pid,{includeTrash=false}={}) {
   return rows.filter(r=>r && r.projectId===pid && (includeTrash || !r.trashedAt));
 }
 const readPhoto = key => photoRead(s=>s.get(key));
+async function countPhotos(pid){const database=await db();return new Promise((ok,no)=>{const tx=GF.watchTx(database.transaction('photos'),'photo-count'),req=tx.objectStore('photos').index('projectId').openCursor(IDBKeyRange.only(pid));let n=0;req.onsuccess=()=>{const c=req.result;if(c){if(!c.value.trashedAt)n++;c.continue();}};tx.oncomplete=()=>ok(n);tx.onabort=()=>no(tx.error||Error('Подсчёт прерван'));});}
 
 // Older map edits replaced the working GPS field. Read embedded coordinates from
 // the unchanged original where possible, without treating a manual point as original.
@@ -133,7 +135,7 @@ async function recoverSourcePosition(record) {
 async function writePhotos(operation) {
   const database = await db();
   return new Promise((ok,no) => {
-    const tx = database.transaction(['photos','photoCounters'],'readwrite');
+    const tx = GF.watchTx(database.transaction(['photos','photoCounters'],'readwrite'),'photo-write');
     let value, cause;
     tx.oncomplete = () => ok(value);
     tx.onabort = () => no(cause || tx.error || Error('Сохранение отменено'));
@@ -230,7 +232,9 @@ async function movePhoto(key,from,to) {
   return commitPhoto(next,current,true);
 }
 
-const libraryState = {projectId:'',selected:new Set(),visible:[],generation:0,editing:null,moving:false,trash:false};
+const libraryState = {projectId:'',selected:new Set(),visible:[],generation:0,editing:null,moving:false,trash:false,page:0};
+const galleryPageSize=24;const galleryPager=document.createElement('div');galleryPager.className='row';galleryPager.hidden=true;galleryPager.innerHTML='<button id="galleryPrev" class="secondary">Назад по архиву</button><span id="galleryPage"></span><button id="galleryNext" class="secondary">Далее</button>';$('galleryList').before(galleryPager);
+$('galleryPrev').onclick=()=>{libraryState.page=Math.max(0,libraryState.page-1);renderGallery()};$('galleryNext').onclick=()=>{libraryState.page++;renderGallery()};
 let exportFile=null, exportURL='', exportRun=0;
 const libraryError = error => error?.name==='QuotaExceededError' ? 'На устройстве недостаточно места.' : error?.message || String(error);
 
@@ -325,7 +329,7 @@ function galleryCard(p) {
   box.type='checkbox'; box.checked=libraryState.selected.has(p.id); box.dataset.key=p.id;
   header.append(box,document.createTextNode('Фотография № '+p.number));
   box.onchange=()=>{ if (box.checked) libraryState.selected.add(p.id); else libraryState.selected.delete(p.id); refreshSelection(); };
-  const img=document.createElement('img'); img.loading='lazy'; img.alt='Фотография № '+p.number;
+  const img=document.createElement('img'); img.loading='lazy';img.decoding='async'; img.alt='Фотография № '+p.number;
   const url=URL.createObjectURL(p.marked || p.original); galleryURLs.push(url); img.src=url;
   const desc=document.createElement('p'); desc.className='status';
   desc.textContent=[noteOf(p),captureDate(p)?.toLocaleString('ru-RU'),p.addressEnabled!==false && p.address].filter(Boolean).join(' · ');
@@ -345,7 +349,7 @@ async function renderGallery() {
   const token=++libraryState.generation, pid=active;
   clearGallery();
   if (libraryState.projectId!==pid) {
-    libraryState.projectId=pid; libraryState.selected.clear(); libraryState.visible=[]; $('transferStatus').textContent='';
+    libraryState.projectId=pid; libraryState.page=0; libraryState.selected.clear(); libraryState.visible=[]; $('transferStatus').textContent='';
   }
   const select=$('photoDestination'), previous=select.value;
   select.replaceChildren(new Option('Выберите проект',''),...projects.filter(p=>p.id!==pid).map(p=>new Option(p.name,p.id)));
@@ -365,18 +369,18 @@ async function renderGallery() {
       const date=captureDate(p),day=date && localDay(date);
       return day && (!from || day>=from) && (!to || day<=to);
     }).sort((a,b)=>sortValue(b,sort)-sortValue(a,sort) || b.number-a.number);
-    libraryState.visible=visible.map(p=>p.id);
+    const pageCount=Math.max(1,Math.ceil(visible.length/galleryPageSize));libraryState.page=Math.min(libraryState.page,pageCount-1);const page=visible.slice(libraryState.page*galleryPageSize,(libraryState.page+1)*galleryPageSize);libraryState.visible=page.map(p=>p.id);galleryPager.hidden=pageCount<2;$('galleryPage').textContent=(libraryState.page+1)+' / '+pageCount;$('galleryPrev').disabled=libraryState.page===0;$('galleryNext').disabled=libraryState.page>=pageCount-1;
     $('galleryStatus').textContent=project().name+' · '+visible.length+' из '+all.length+' фото · '+(all.reduce((total,p)=>total+photoBytes(p),0)/1048576).toFixed(1)+' МБ';
     const fragment=document.createDocumentFragment();
-    for (const p of visible) fragment.append(galleryCard(p));
+    for (const p of page) fragment.append(galleryCard(p));
     $('galleryList').append(fragment); refreshSelection();
   } catch (error) { if (token===libraryState.generation) $('galleryStatus').textContent=libraryError(error); }
 }
-$('photoSort').onchange=renderGallery;
+$('photoSort').onchange=()=>{libraryState.page=0;renderGallery()};
 $('photoDestination').onchange=refreshSelection;
 function switchPhotoView(trash) {
   if (libraryState.moving) return;
-  libraryState.trash=trash; libraryState.selected.clear(); libraryState.visible=[];
+  libraryState.trash=trash;libraryState.page=0; libraryState.selected.clear(); libraryState.visible=[];
   $('transferStatus').textContent=''; $('trashNotice').hidden=!trash;
   $('libraryActive').setAttribute('aria-pressed',String(!trash)); $('libraryTrash').setAttribute('aria-pressed',String(trash));
   $('trashPhotos').textContent=trash ? 'Восстановить выбранные' : 'В корзину';
@@ -422,7 +426,9 @@ $('movePhotos').onclick=async()=>{
   if (!confirm('Перенести выбранные фотографии ('+keys.length+') в «'+to.name+'»? В этом проекте они получат новые номера.')) return;
   libraryState.moving=true; refreshSelection(); let done=0,dupes=0,trashed=0,failed=0,lastError='';
   try {
+    const epoch=GF.epoch;
     for (const key of keys) {
+      if(epoch!==GF.epoch){lastError='Очередь остановлена.';break;}
       try {
         const r=await movePhoto(key,from,to);
         if (r.duplicate) { dupes++; if (r.trashedAt) trashed++; } else done++;
@@ -439,9 +445,10 @@ async function importArchive() {
   const files=archiveFiles.slice(),pid=active,pname=project().name,bar=$('archiveProgress');
   archiveBusy=true; $('archiveStart').disabled=true; $('archiveFile').disabled=true;
   $('archiveResults').replaceChildren(); bar.hidden=false; bar.max=files.length; bar.value=0;
-  let saved=0,placed=0,dupes=0,failed=0;
+  let saved=0,placed=0,dupes=0,failed=0;const epoch=GF.epoch;
   try {
     for (const f of files) {
+      if(epoch!==GF.epoch)break;
       try {
         if (!f.size || f.size>40*1024*1024) throw Error('Размер файла должен быть от 1 байта до 40 МБ.');
         if (!f.type.startsWith('image/') && !/\.(jpe?g|png|heic|heif|webp)$/i.test(f.name)) throw Error('Нужен файл изображения.');
@@ -466,6 +473,6 @@ async function importArchive() {
   } finally {
     archiveBusy=false; $('archiveFile').disabled=false; $('archiveFile').value=''; archiveFiles=[]; $('archiveStart').disabled=true;
   }
-  $('archiveStatus').textContent='Сохранено: '+saved+' · На карте: '+placed+' · Повторы: '+dupes+' · Ошибки: '+failed;
+  $('archiveStatus').textContent='Сохранено: '+saved+' · На карте: '+placed+' · Повторы: '+dupes+' · Ошибки: '+failed+(epoch!==GF.epoch?' · Очередь остановлена.':'');
 }
 $('archiveStart').onclick=importArchive;

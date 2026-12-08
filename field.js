@@ -21,6 +21,8 @@ function syncBackButton() {
   }
 }
 function navBack() {
+  if(GF.closeTop())return;
+  if(screen==='map'&&mapUI.back())return;
   const entry=navigation.at(-1);
   go(entry?.screen||'home',{back:true,restore:entry});
 }
@@ -28,11 +30,10 @@ $('appBack').onclick=navBack;
 $('leaveCamera').onclick=navBack;
 $('closeMapPreview').onclick=navBack;
 function go(destination,options={}) {
-  if (archiveBusy || libraryState.moving || tours.busy || saving || mapUI.busy) {
-    if (screen!==destination || options.back) alert('Дождитесь сохранения текущих материалов.');
-    return false;
-  }
-  if(screen==='photo' && draft && destination!=='photo'){reviewDraft();return false}
+  if(!$(destination)?.matches('main>section'))return false;
+  if(destination===screen&&!options.newView&&!options.back&&!options.recover)return true;
+  if(screen==='photo'&&draft&&destination!=='photo'){GF.rememberDraft();GF.log('draft-kept');}
+  if(destination!==screen||options.recover)GF.closeAll();
   let next=destination;
   if(['photo','archive','panorama','scene'].includes(next) && !project())next='projects';
   const projectChanged=navigationProject!==active;
@@ -50,7 +51,7 @@ function go(destination,options={}) {
   if(screen==='links')previewPhotos=[];
   mapPreview=next==='map' && !!(restore?.preview || options.preview || enteringMapPreview);
   enteringMapPreview=false;
-  screen=next;const token=++navigationToken;
+  screen=next;const token=++navigationToken;GF.log('navigate-'+next);
   document.documentElement.classList.toggle('camera-mode',next==='photo');
   $('map').classList.toggle('map-preview',mapPreview);
   $('mapPreviewLabel').hidden=!mapPreview;$('closeMapPreview').hidden=!mapPreview;
@@ -68,16 +69,15 @@ function go(destination,options={}) {
     case 'links': work=showLinks();break;
     case 'photo': enterCameraSession();break;
   }
-  if(restore)Promise.resolve(work).then(()=>requestAnimationFrame(()=>{
+  Promise.resolve(work).then(()=>{if(!restore)return;requestAnimationFrame(()=>{
     if(token!==navigationToken)return;
     for(const [key,y] of restore.scrollAreas||[])if($(key))$(key).scrollTop=y;
     if(restore.focus)$(restore.focus)?.focus({preventScroll:true});
     window.scrollTo(0,restore.scroll);
-  }));
+  });}).catch(e=>{GF.log('navigation-load-error',e);if(token===navigationToken){const p=$(next).querySelector('.status');if(p)p.textContent='Не удалось загрузить раздел. Вернитесь назад и повторите.';}});
   return true;
 }
 window.openTourWorkspace=(key,{readOnly=false}={})=>{
-  if(archiveBusy||tours.busy||saving||mapUI.busy)return false;
   pendingPhotoId=key;
   if(!go('map',{newView:screen==='map',preview:readOnly})){pendingPhotoId=null;return false}
   return true;
@@ -89,8 +89,7 @@ async function refreshHome() {
   const pid = active;
   if (!project()) { $('homeStatus').textContent = 'Создайте проект для съёмки и импорта.'; return; }
   try {
-    const [records, scenes] = await Promise.all([getPhotos(pid),tourStore.list(pid)]);
-    const photos=records.length;
+    const [photos, scenes] = await Promise.all([countPhotos(pid),tourStore.list(pid)]);
     if (active === pid && screen === 'home') $('homeStatus').textContent = photos + ' фото · ' + scenes.length + ' панорам · На устройстве';
   } catch (e) { if (active === pid) $('homeStatus').textContent = 'Ошибка чтения хранилища: ' + e.message; }
 }
@@ -134,7 +133,7 @@ function lightbox(record) {
 $('previewPhotoBtn').onclick = () => lightbox(previewPhotos.find(r => r.id === $('previewPhotoSelect').value));
 $('photoLightbox').onclose = () => { $('lightboxImage').removeAttribute('src'); URL.revokeObjectURL(photoURL); photoURL = ''; };
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => $(b.dataset.close).close(); });
-$('cameraOptions').onclick = () => $('cameraSettings').showModal();
+$('cameraOptions').onclick = () => {if(draft){reviewDraft();return}$('cameraSettings').showModal();};
 $('addressEnabled').onchange=()=>{ $('address').disabled=!$('addressEnabled').checked; };
 $('reviewAddressEnabled').onchange=()=>{ $('reviewAddress').disabled=!$('reviewAddressEnabled').checked; clearStamp(); };
 $('levelBtn').onclick=()=>startOrientation(true);
@@ -146,7 +145,7 @@ function setupTelegram() {
   if (tg.isVersionAtLeast?.('7.7')) { try { tg.disableVerticalSwipes?.(); } catch {} }
   if (tg.isVersionAtLeast?.('8.0')) { try { tg.requestFullscreen?.(); } catch {} }
   $('exitApp').onclick = () => {
-    if (saving || tours.busy || archiveBusy || libraryState.moving || mapUI.busy) { alert('Дождитесь сохранения материалов.'); return; }
+    if (GF.busy()||draft) { alert('Завершите сохранение или несохранённый кадр перед выходом.'); return; }
     tg.close();
   };
 }
@@ -157,7 +156,7 @@ const canRunCamera = () => activeCameraSession && screen === 'photo' && !documen
 function enterCameraSession() {
   activeCameraSession=true; appSuspended=false; cameraPicker=false; deviceKey=''; cameraFacing='environment';
   $('address').disabled=!$('addressEnabled').checked; message('');
-  refreshCameraShelf(); resumeCameraSession();
+  refreshCameraShelf(); if(draft&&draft.meta.projectId===active)reviewDraft();else if(!saving)resumeCameraSession();
 }
 function leaveCameraSession() {
   activeCameraSession=false; cameraPicker=false; appSuspended=false; pickingEpoch++; cameraShelfVersion++; fileMeta=null;
@@ -194,7 +193,7 @@ async function refreshCameraShelf() {
   try {
     const database=await db();
     const [count,latest]=await new Promise((ok,no)=>{
-      const tx=database.transaction('photos'), index=tx.objectStore('photos').index('projectId');
+      const tx=GF.watchTx(database.transaction('photos'),'camera-shelf'), index=tx.objectStore('photos').index('projectId');
       let count=0, newest=null, date='';
       const scan=index.openCursor(IDBKeyRange.only(pid));
       scan.onsuccess=()=>{
@@ -231,7 +230,7 @@ async function startCamera(switchFacing=false) {
   if(!navigator.mediaDevices?.getUserMedia){message('Используйте системную камеру или выберите файл в настройках.');return}
   const epoch=++cameraEpoch; opening=true; $('cameraBtn').disabled=true; message('Открывается камера…');
   const current=()=>epoch===cameraEpoch&&canRunCamera();
-  const acquire=target=>navigator.mediaDevices.getUserMedia({video:{...target,width:{ideal:1920},height:{ideal:1440}},audio:false});
+  const acquire=target=>GF.wait(navigator.mediaDevices.getUserMedia({video:{...target,width:{ideal:1920},height:{ideal:1440}},audio:false}),25000,'camera-permission',s=>s?.getTracks().forEach(t=>t.stop()));
   try {
     let source;
     if(switchFacing) {
@@ -246,7 +245,7 @@ async function startCamera(switchFacing=false) {
       }
     }
     if(!current()){source?.getTracks().forEach(t=>t.stop());return}
-    stream=source; const video=$('video');video.srcObject=source;video.hidden=false;await video.play();
+    stream=source; const video=$('video');video.srcObject=source;video.hidden=false;await GF.wait(video.play(),12000,'camera-play');
     if(!current())return;
     const track=source.getVideoTracks()[0], settings=track.getSettings?.()||{};
     deviceKey=settings.deviceId||deviceKey; cameraFacing=settings.facingMode||cameraFacing;
@@ -267,7 +266,7 @@ async function startCamera(switchFacing=false) {
   }catch(e){if(epoch===cameraEpoch){stopCamera();message('Камера недоступна. Проверьте разрешение или откройте системную камеру в настройках. '+e.message)}}
   finally{if(epoch===cameraEpoch){opening=false;$('cameraBtn').disabled=false}}
 }
-$('cameraBtn').onclick=()=>{if(!readingCameraFile){cameraPicker=false;stopCamera();resumeCameraSession()}};
+$('cameraBtn').onclick=()=>{if(draft){reviewDraft();return}if(!readingCameraFile){cameraPicker=false;stopCamera();resumeCameraSession()}};
 $('flipCamera').onclick=()=>{
   if(saving||cameraDevices.length<2)return;
   const prev=deviceKey, other=cameraFacing==='user'?'environment':'user';
@@ -312,8 +311,9 @@ if(window.ResizeObserver)new ResizeObserver(framePreview).observe($('viewfinder'
 window.addEventListener('resize',framePreview);window.addEventListener('orientationchange',framePreview);$('video').addEventListener('resize',framePreview);
 function setSaving(value) {
   saving = value;
-  for (const k of ['shutter','flipCamera','fileBtn','importPhoto','cameraOptions','leaveCamera','discardDraft']) $(k).disabled = value;
+  for (const k of ['shutter','flipCamera','fileBtn','importPhoto','cameraOptions','discardDraft']) $(k).disabled = value;
   $('saveBtn').disabled = value || !draft;
+  if(!value&&screen==='photo'&&!draft)resumeCameraSession();
 }
 async function saveFrame(d,original,labels) {
   const meta={...d.meta,...labels};
@@ -330,7 +330,7 @@ function photoSavedMessage(result,projectName) {
 const labelsNow=()=>({caption:$('caption').value.trim(),notes:$('notes').value.trim(),address:$('address').value.trim(),addressEnabled:$('addressEnabled').checked});
 $('shutter').onclick=async()=>{
   const v=$('video');
-  if(saving||!stream||!v.videoWidth||!v.videoHeight||!project())return;
+  if(saving||draft||!stream||!v.videoWidth||!v.videoHeight||!project())return;
   setSaving(true);
   try{
     const meta=snapshot('camera'),labels=labelsNow(),track=stream.getVideoTracks()[0];
@@ -367,7 +367,8 @@ window.addEventListener('pageshow',recoverCancelledPicker);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)recoverCancelledPicker()});
 $('fileBtn').onclick=()=>openCameraPicker($('file'));$('importPhoto').onclick=()=>openCameraPicker($('importFile'));
 function reviewDraft(text='') {
-  if (!draft) return;
+  if (!draft||screen!=='photo') return;
+  if(stream)stopCamera();
   $('draftStatus').textContent = text || 'Проверьте поворот и подпись перед сохранением.';
   if (!$('draftReview').open) {
     const labels = pendingLive?.labels || labelsNow();
@@ -377,13 +378,13 @@ function reviewDraft(text='') {
   }
 }
 function clearDraft() {
-  draft = null; pendingLive = null; clearStamp();
+  draft = null; pendingLive = null; $('cameraBtn').textContent='Перезапустить камеру';clearStamp();
   if (previewURL) URL.revokeObjectURL(previewURL); previewURL = '';
   $('preview').removeAttribute('src'); $('preview').hidden = true;
-  $('draftReview').close(); resumeCameraSession();
+  $('draftReview').close(); if(screen==='photo')resumeCameraSession();
 }
 for (const k of ['reviewCaption','reviewAddress','reviewNotes']) $(k).oninput = clearStamp;
-$('draftReview').oncancel = e => { e.preventDefault(); };
+$('draftReview').oncancel = e => { e.preventDefault();GF.closeTop(); };
 $('discardDraft').onclick = () => { if (!saving && confirm('Отменить несохранённый снимок?')) clearDraft(); };
 $('saveBtn').onclick = async () => {
   if (!draft || saving) return;
@@ -408,9 +409,16 @@ function prepareOffline() {
     };
     registration.installing?.addEventListener('statechange',report);
     report();
-    navigator.serviceWorker.ready.then(()=>{output.textContent='Приложение готово к автономному запуску. Внешняя подложка требует интернета.'});
+    const updateButton=document.createElement('button');updateButton.type='button';updateButton.className='secondary wide';updateButton.textContent='Применить обновление';updateButton.hidden=true;output.after(updateButton);
+    let requested=false;const readyUpdate=()=>{updateButton.hidden=!registration.waiting;};
+    registration.addEventListener('updatefound',()=>registration.installing?.addEventListener('statechange',readyUpdate));
+    updateButton.onclick=()=>{if(GF.busy()||draft){alert('Завершите текущие операции перед обновлением.');return}if(registration.waiting){requested=true;registration.waiting.postMessage('GEO_ACTIVATE_UPDATE');}};
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{if(requested&&!GF.busy()&&!draft)location.reload();else if(requested)output.textContent='Обновление готово. Перезапустите приложение после сохранения.';});
+    readyUpdate();registration.update().catch(()=>{});
+    navigator.serviceWorker.ready.then(()=>{output.textContent='Приложение готово к автономному запуску. Внешняя подложка требует интернета.';readyUpdate();});
   }).catch(()=>{output.textContent='Браузер не смог сохранить автономную копию приложения.'});
 }
+GF.init();
 setupTelegram();
-go('home');
+go('home',{recover:true});
 prepareOffline();

@@ -19,9 +19,10 @@ const tourStore = (() => {
   function open() {
     if (!connection) {
       connection = new Promise((resolve, reject) => {
-        const req = indexedDB.open('geo-field-tours', 2);
-        req.onblocked = () => window.dispatchEvent(new Event('tour-upgrade-blocked'));
+        const req = indexedDB.open('geo-field-tours', 2);let abandoned=false;GF.watchOpen(req,reject,()=>{abandoned=true},'tour-db');
+        req.onblocked = () => {abandoned=true;window.dispatchEvent(new Event('tour-upgrade-blocked'));reject(Error('Закройте другие окна GEO FIELD и повторите.'));};
         req.onupgradeneeded = event => {
+          if(abandoned){req.transaction.abort();return;}
           if (event.oldVersion === 0) {
             const scenes = req.result.createObjectStore('scenes', {keyPath: 'id'});
             scenes.createIndex('projectId', 'projectId');
@@ -43,6 +44,7 @@ const tourStore = (() => {
           }
         };
         req.onsuccess = () => {
+          if(abandoned){req.result.close();return;}
           req.result.onversionchange = () => { req.result.close(); connection = null; };
           resolve(req.result);
         };
@@ -54,7 +56,7 @@ const tourStore = (() => {
   async function read(store, method) {
     const db = await open();
     return new Promise((resolve, reject) => {
-      const req = method(db.transaction(store).objectStore(store));
+      const req = method(GF.watchTx(db.transaction(store),'tour-read').objectStore(store));
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
@@ -65,7 +67,7 @@ const tourStore = (() => {
   async function insert(scene, blobs, routeId = defaultId(scene.projectId)) {
     const db = await open();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['scenes', 'images','routes'], 'readwrite');
+      const tx = GF.watchTx(db.transaction(['scenes', 'images','routes'], 'readwrite'),'tour-write');
       tx.oncomplete = () => resolve(scene);
       tx.onabort = () => reject(tx.error || Error('Импорт отменён'));
       tx.objectStore('scenes').add(scene);
@@ -84,7 +86,7 @@ const tourStore = (() => {
   async function change(project, keys, edit) {
     const db = await open();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('scenes', 'readwrite');
+      const tx = GF.watchTx(db.transaction('scenes', 'readwrite'),'tour-write');
       const s = tx.objectStore('scenes');
       const records = [];
       let remaining = keys.length, failure;
@@ -107,7 +109,7 @@ const tourStore = (() => {
   }
   function routeWrite(pid,key,edit) {
     return open().then(db => new Promise((resolve,reject) => {
-      const tx = db.transaction('routes','readwrite'), store = tx.objectStore('routes');
+      const tx = GF.watchTx(db.transaction('routes','readwrite'),'tour-route-write'), store = tx.objectStore('routes');
       let route, failure;
       tx.oncomplete = () => resolve(route);
       tx.onabort = () => reject(failure || tx.error || Error('Тур не сохранён'));
@@ -130,7 +132,7 @@ const tourStore = (() => {
   async function createRoute(pid,name) {
     const route = emptyTour(pid,name,id()), db = await open();
     return new Promise((resolve,reject) => {
-      const tx = db.transaction('routes','readwrite');
+      const tx = GF.watchTx(db.transaction('routes','readwrite'),'tour-create');
       tx.oncomplete = () => resolve(route);
       tx.onabort = () => reject(tx.error || Error('Тур не сохранён'));
       tx.objectStore('routes').add(route);
