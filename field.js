@@ -222,7 +222,7 @@ function stopCamera() {
   const old=stream; stream=null;
   old?.getTracks().forEach(t=>{ t.onended=t.onmute=t.onunmute=null; t.stop(); });
   $('video').srcObject=null; $('video').hidden=true; $('shutter').hidden=true;
-  $('zoomWrap').hidden=$('flipCamera').hidden=true;
+  cameraZoomUI.detach(); $('flipCamera').hidden=true;
   $('cameraBtn').hidden=false; $('cameraBtn').disabled=false;
 }
 async function startCamera(switchFacing=false) {
@@ -253,11 +253,7 @@ async function startCamera(switchFacing=false) {
     track.onmute=()=>{clearTimeout(mutedTimer);mutedTimer=setTimeout(()=>{if(current()&&track.muted){stopCamera();message('Камера приостановлена. Перезапустите её.')}},3500)};
     track.onunmute=()=>{clearTimeout(mutedTimer);if(current())video.play().catch(()=>{stopCamera();message('Перезапустите камеру.')})};
     $('shutter').hidden=false; $('cameraBtn').hidden=true;message('');framePreview();
-    const limits=track.getCapabilities?.().zoom;
-    if(limits && finite(limits.min)&&limits.max>limits.min){
-      const input=$('cameraZoom');input.min=limits.min;input.max=limits.max;input.step=limits.step||.1;
-      input.value=settings.zoom??limits.min;$('zoomValue').value=input.value+'×';$('zoomWrap').hidden=false;
-    }
+    cameraZoomUI.attach(track,settings);
     try{
       const devices=await navigator.mediaDevices.enumerateDevices();if(!current())return;
       cameraDevices=devices.filter(d=>d.kind==='videoinput'&&d.deviceId);
@@ -276,14 +272,7 @@ $('flipCamera').onclick=()=>{
   deviceKey=target.deviceId;cameraFacing=other;
   stopCamera();startCamera(known);
 };
-$('cameraZoom').onchange=async e=>{
-  const track=stream?.getVideoTracks()[0];if(!track?.applyConstraints)return;
-  try{await track.applyConstraints({advanced:[{zoom:Number(e.target.value)}]})}catch{message('Этот уровень зума недоступен.')}
-  if(stream?.getVideoTracks()[0]===track){
-    const value=track.getSettings().zoom;
-    if(finite(value)){e.target.value=value;$('zoomValue').value=value+'×'}
-  }
-};
+
 function framePreview(){
   if(screen!=='photo')return;
   const frame=$('viewfinder'), v=$('video'), app=$('photo');
@@ -305,7 +294,7 @@ function framePreview(){
   const swapped=Math.abs(angle)%180===90;
   v.style.width=(swapped?frame.clientHeight:frame.clientWidth)+'px';
   v.style.height=(swapped?frame.clientWidth:frame.clientHeight)+'px';
-  v.style.transform='translate(-50%,-50%) rotate('+angle+'deg)';
+  v.style.transform='translate(-50%,-50%) rotate('+angle+'deg) scale(var(--gf-digital-zoom,1))';
 }
 if(window.ResizeObserver)new ResizeObserver(framePreview).observe($('viewfinder'));
 window.addEventListener('resize',framePreview);window.addEventListener('orientationchange',framePreview);$('video').addEventListener('resize',framePreview);
@@ -331,13 +320,15 @@ const labelsNow=()=>({caption:$('caption').value.trim(),notes:$('notes').value.t
 $('shutter').onclick=async()=>{
   const v=$('video');
   if(saving||draft||!stream||!v.videoWidth||!v.videoHeight||!project())return;
+  if(cameraZoomUI.adjusting){message('Приближение настраивается. Повторите снимок.');return;}
+  cameraZoomUI.hideDial();
   setSaving(true);
   try{
     const meta=snapshot('camera'),labels=labelsNow(),track=stream.getVideoTracks()[0];
     if(track.getSettings?.().facingMode==='user'&&meta.heading?.kind==='axis')meta.heading.value=(meta.heading.value+180)%360;
     meta.coordinateSource=meta.gps?'camera_snapshot':'unassigned';
     const frame=document.createElement('canvas');frame.width=v.videoWidth;frame.height=v.videoHeight;
-    frame.getContext('2d').drawImage(v,0,0);
+    cameraZoomUI.capture(v,frame);
     const rotation=autoVideoRotation(frame.width,frame.height);
     const blob=await canvasBlob(frame);frame.width=frame.height=1;
     const d={meta,blob,rotation,name:'GEO_'+meta.id+'.jpg'};

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#111111"><title>GEO FIELD 0.10.1</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><meta name="theme-color" content="#111111"><title>GEO FIELD 0.10.2</title>
 <script>
 /* Telegram exposes its native bridge or launch parameters inside its WebView. */
 let telegramLaunch=!!(window.TelegramWebviewProxy || window.external?.notify || window.webkit?.messageHandlers?.performAction || window.parent!==window || /tgWebApp(?:Platform|Version|Data)=/.test(location.hash));
@@ -24,7 +24,7 @@ if(navigator.onLine && telegramLaunch){
 <link rel="stylesheet" href="photo-library.css">
 <link rel="stylesheet" href="tour-ui.css">
 </head><body><main>
-<header><button type="button" class="back-button secondary" id="appBack" hidden>‹ Назад</button><div class="logo">GF</div><div><h1>GEO FIELD</h1><small>ГЕКТАР ГРУПП · ИГДИ</small></div><span class="version">v0.10.1</span><button id="exitApp" class="secondary" hidden>Выйти</button></header>
+<header><button type="button" class="back-button secondary" id="appBack" hidden>‹ Назад</button><div class="logo">GF</div><div><h1>GEO FIELD</h1><small>ГЕКТАР ГРУПП · ИГДИ</small></div><span class="version">v0.10.2</span><button id="exitApp" class="secondary" hidden>Выйти</button></header>
 <section id="home">
 <div class="project-head"><label for="active">Активный проект</label><button class="text-btn" data-go="projects">Проекты</button></div>
 <select id="active"></select><p class="sub" id="homeStatus" aria-live="polite"></p>
@@ -45,7 +45,7 @@ if(navigator.onLine && telegramLaunch){
 <div class="camera-readings"><span id="gps" aria-label="Координаты"></span><span class="camera-bearing"><i aria-hidden="true">▴</i><span id="compass" aria-label="Азимут"></span></span><button id="levelBtn" class="secondary" title="Включить датчики горизонта">Горизонт</button></div>
 <p class="status" id="photoStatus" role="status"></p>
 <label class="camera-note" for="notes"><span>Заметка</span><input id="notes" maxlength="1000" placeholder="Для этой серии снимков"></label>
-<div class="camera-tools"><button id="cameraBtn" class="secondary">Перезапустить камеру</button><label id="zoomWrap" hidden>Зум <output id="zoomValue"></output><input type="range" id="cameraZoom" step="0.1"></label></div>
+<div class="camera-tools"><button id="cameraBtn" class="secondary">Перезапустить камеру</button><div id="zoomWrap" hidden aria-label="Приближение камеры"></div></div>
 <div class="camera-actions">
 <button id="lastFrame" class="secondary" disabled aria-label="Последняя фотография проекта"><img id="lastFrameImage" alt="" hidden><span id="projectPhotoCount">0</span></button>
 <button id="shutter" class="shutter" aria-label="Сделать фото" hidden></button>
@@ -1081,4 +1081,4 @@ function showArchive(){$('archiveProject').textContent=project()?.name||'Нет 
 $('archiveFile').onchange=e=>{if(archiveBusy)return;archiveFiles=Array.from(e.target.files||[]);archiveOwner=active;$('archiveStart').disabled=!archiveFiles.length;$('archiveStatus').textContent=`Выбрано: ${archiveFiles.length} фото`;};
 function archiveLog(name,msg,key){const d=document.createElement('div');d.className='card';const p=document.createElement('p');p.className='status';p.textContent=name+' · '+msg;d.append(p);if(key){const b=button('На карте / подтвердить координаты',()=>{if(active!==archiveOwner)return;pendingPhotoId=key;go('map')});b.classList.add('wide');d.append(b)}$('archiveResults').append(d)}
 $('dateFrom').onchange=$('dateTo').onchange=()=>renderGallery();$('dateReset').onclick=()=>{$('dateFrom').value=$('dateTo').value='';renderGallery()};
-</script><script src="stability.js"></script><script src="photo-library.js"></script><script src="map.js"></script><script src="tours.js"></script><script src="field.js"></script></body></html>
+</script><script src="stability.js"></script><script src="photo-library.js"></script><script src="map.js"></script><script src="tours.js"></script><script src="camera-zoom.js"></script><script src="field.js"></script></body></html>

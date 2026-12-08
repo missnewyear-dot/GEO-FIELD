@@ -44,3 +44,20 @@
   #shutter { width:46px; height:46px; }
   #photo #notes { min-height:32px; }
 }
+
+/* GEO FIELD 0.10.2 — gesture-safe controls. Map and sphere retain their gestures. */
+html,body{touch-action:manipulation;overscroll-behavior:none}
+button,a,input,select,textarea{touch-action:manipulation}
+#viewfinder,#viewfinder video{touch-action:none}
+#photo #zoomWrap{display:grid;grid-template-columns:1fr;justify-items:center;gap:3px;position:relative;pointer-events:auto;width:100%;margin:0;padding:0}
+#photo #zoomWrap[hidden]{display:none!important}
+.gf-zoom-presets{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;pointer-events:auto}
+.gf-zoom-presets button{background:#161616c9;color:white;border:1px solid #ffffff50;border-radius:50%;width:44px;height:44px;min-height:44px;padding:0;font:650 13px/1 system-ui;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+.gf-zoom-presets button[aria-pressed=true]{background:#373737e8;color:#ffd36b;border-color:#ffd36b}
+.gf-zoom-label{color:#fff;font-size:11px;text-shadow:0 1px 3px #000;pointer-events:none}
+.gf-zoom-dial{position:absolute;z-index:5;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);background:#151515ed;border:1px solid #666;border-radius:18px;padding:9px;min-width:190px;display:grid;justify-items:center;gap:7px;box-shadow:0 6px 26px #0009;pointer-events:auto}
+.gf-zoom-dial[hidden]{display:none!important}
+.gf-zoom-dial-title{font-size:12px;color:#ddd}
+.gf-zoom-ring{width:128px;height:128px;border-radius:50%;display:grid;place-items:center;touch-action:none;user-select:none;background:conic-gradient(from 225deg,#ffd36b 0deg var(--arc,0deg),#777 var(--arc,0deg) 270deg,transparent 270deg);cursor:crosshair}
+.gf-zoom-ring span{display:grid;place-items:center;width:108px;height:108px;border-radius:50%;background:#151515;color:#fff;font-size:22px;pointer-events:none}
+.gf-zoom-dial-actions{display:flex;gap:5px}.gf-zoom-dial-actions button{min-height:38px;background:#333;color:#fff;padding:6px 12px}
