@@ -31,13 +31,13 @@ $('leaveCamera').onclick=navBack;
 $('closeMapPreview').onclick=navBack;
 function go(destination,options={}) {
   if(!$(destination)?.matches('main>section'))return false;
-  if(destination===screen&&!options.newView&&!options.back&&!options.recover)return true;
+  if(destination===screen&&!options.newView&&!options.back&&!options.recover&&navigationProject===active)return true;
   if(screen==='photo'&&draft&&destination!=='photo'){GF.rememberDraft();GF.log('draft-kept');}
   if(destination!==screen||options.recover)GF.closeAll();
   let next=destination;
   if(['photo','archive','panorama','scene'].includes(next) && !project())next='projects';
   const projectChanged=navigationProject!==active;
-  if(projectChanged){navigation.length=0;navigationProject=active}
+  if(projectChanged){navigation.length=0;navigationProject=active;}
   const restore=options.restore?.project===active?options.restore:null;
   if(options.back){if(navigation.length)navigation.pop()}
   else if(!projectChanged && (next!==screen || options.newView)){
@@ -63,7 +63,7 @@ function go(destination,options={}) {
     case 'home': work=refreshHome();break;
     case 'gallery': work=renderGallery();break;
     case 'archive': showArchive();break;
-    case 'map': work=mapUI.open(restore?.map);break;
+    case 'map': work=mapUI.open(restore?.map,options.tourId||null);break;
     case 'panorama': work=tours.library();break;
     case 'storage': work=showStorage();break;
     case 'links': work=showLinks();break;
@@ -77,9 +77,9 @@ function go(destination,options={}) {
   });}).catch(e=>{GF.log('navigation-load-error',e);if(token===navigationToken){const p=$(next).querySelector('.status');if(p)p.textContent='Не удалось загрузить раздел. Вернитесь назад и повторите.';}});
   return true;
 }
-window.openTourWorkspace=(key,{readOnly=false}={})=>{
+window.openTourWorkspace=(key,{readOnly=false,tourId=null}={})=>{
   pendingPhotoId=key;
-  if(!go('map',{newView:screen==='map',preview:readOnly})){pendingPhotoId=null;return false}
+  if(!go('map',{newView:screen==='map',preview:readOnly,tourId:readOnly?tourId:null})){pendingPhotoId=null;return false}
   return true;
 };
 function openMapPreview() { enteringMapPreview = true; go('map'); }

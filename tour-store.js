@@ -61,7 +61,7 @@ const tourStore = (() => {
       req.onerror = () => reject(req.error);
     });
   }
-  const list = project => read('scenes', s => s.index('projectId').getAll(project));
+  const list = project => typeof project==='string'&&project ? read('scenes',s=>s.index('projectId').getAll(project)).then(rows=>rows.filter(r=>r.projectId===project)) : Promise.resolve([]);
   const image = key => read('images', s => s.get(key));
   const findImport = (project, hash) => read('scenes', s => s.index('importKey').getKey([project, hash]));
   async function insert(scene, blobs, routeId = defaultId(scene.projectId)) {
@@ -108,6 +108,7 @@ const tourStore = (() => {
     });
   }
   function routeWrite(pid,key,edit) {
+    if(typeof pid!=='string'||!pid||typeof key!=='string'||!key)return Promise.reject(Error('Выберите проект и тур.'));
     return open().then(db => new Promise((resolve,reject) => {
       const tx = GF.watchTx(db.transaction('routes','readwrite'),'tour-route-write'), store = tx.objectStore('routes');
       let route, failure;
@@ -125,11 +126,13 @@ const tourStore = (() => {
     }));
   }
   async function routes(pid) {
-    const rows = await read('routes',s => s.index('projectId').getAll(pid));
+    if(typeof pid!=='string'||!pid)return [];
+    const rows = (await read('routes',s => s.index('projectId').getAll(pid))).filter(t=>t.projectId===pid);
     if (rows.length) return rows;
     return [await routeWrite(pid,defaultId(pid),() => {})];
   }
   async function createRoute(pid,name) {
+    if(typeof pid!=='string'||!pid||!String(name||'').trim())throw Error('Выберите проект и название тура.');
     const route = emptyTour(pid,name,id()), db = await open();
     return new Promise((resolve,reject) => {
       const tx = GF.watchTx(db.transaction('routes','readwrite'),'tour-create');
@@ -138,16 +141,41 @@ const tourStore = (() => {
       tx.objectStore('routes').add(route);
     });
   }
-  function membership(pid,key,scene,include) {
-    return routeWrite(pid,key,route => {
-      if (include) { addMember(route,scene); return; }
-      route.members = route.members.filter(k => k !== scene.id);
-      delete route.nodes[scene.id];
-      for (const node of Object.values(route.nodes)) node.links = node.links.filter(link => link.to !== scene.id);
-      if (route.start === scene.id) route.start = route.members[0] || null;
-    });
+  // Validate every member against the actual scene store in one atomic transaction.
+  function membershipBatch(pid,key,keys,include) {
+    if(typeof pid!=='string'||!pid||typeof key!=='string'||!key) return Promise.reject(Error('Выберите проект и тур.'));
+    const unique=[...new Set(keys)];
+    if(!unique.length||unique.some(k=>typeof k!=='string'||!k))return Promise.reject(Error('Не выбраны панорамы.'));
+    return open().then(db=>new Promise((resolve,reject)=>{
+      const tx=GF.watchTx(db.transaction(['routes','scenes'],'readwrite'),'tour-membership-batch');
+      const rs=tx.objectStore('routes'), ss=tx.objectStore('scenes');
+      let route, failure, pending=unique.length+1; const records=new Map();
+      tx.oncomplete=()=>resolve(route);
+      tx.onabort=()=>reject(failure||tx.error||Error('Состав тура не изменён.'));
+      function fail(e){failure=e;try{tx.abort();}catch{reject(e);}}
+      function apply(){
+        if(--pending)return;
+        try{
+          if(!route||route.projectId!==pid)throw Error('Тур принадлежит другому проекту.');
+          for(const k of unique)if(records.get(k)?.projectId!==pid)throw Error('Панорама принадлежит другому проекту.');
+          if(include){for(const k of unique){if(route.members.includes(k)&&!Object.hasOwn(route.nodes,k))route.members=route.members.filter(id=>id!==k);addMember(route,records.get(k));}}
+          else{
+            const remove=new Set(unique);
+            route.members=route.members.filter(k=>!remove.has(k));
+            for(const k of unique)delete route.nodes[k];
+            for(const node of Object.values(route.nodes))node.links=node.links.filter(l=>!remove.has(l.to));
+            if(!route.members.includes(route.start))route.start=route.members[0]||null;
+          }
+          rs.put(route);
+        }catch(e){fail(e);}
+      }
+      const request=rs.get(key);
+      request.onsuccess=()=>{route=request.result||(key===defaultId(pid)?emptyTour(pid):null);apply();};
+      for(const k of unique){const req=ss.get(k);req.onsuccess=()=>{records.set(k,req.result);apply();};}
+    }));
   }
-  return {list, image, findImport, insert, change, routes, createRoute, routeWrite, membership, defaultId};
+  function membership(pid,key,scene,include){return membershipBatch(pid,key,[scene?.id],include);}
+  return {list, image, findImport, insert, change, routes, createRoute, routeWrite, membership, membershipBatch, defaultId};
 })();
 
 async function originalSceneGps(scene) {

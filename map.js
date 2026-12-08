@@ -6,7 +6,7 @@ const mapUI=(()=>{
  const R=6378137, MAX_LAT=85.05112878, clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
  let center=[128,128],zoom=2,photos=[],shapes=[],mapURL='',selected=null,run=0,base=false,drawPending=false,dbp,positions=[],tileCache=new Map(),requestSeq=0,loc=null;
  let W=300,H=300,ratio=1,drag=null,gesture=null,pointers=new Map(),mapProject='';
- let viewSector=null, placing=false, changingPoint=false, ignoredClick=0;
+ let viewSector=null, placing=false, changingPoint=false, ignoredClick=0, previewTourId=null;
  const undoByProject=new Map();
  const workspace=$('mapWorkspace'), divider=$('mapDivider');
  const providers={
@@ -134,6 +134,9 @@ const mapUI=(()=>{
    if(!keepLayout)showSplit(false);
  }
  function select(p,pan=false,state=null){
+   if(p?.projectId!==active||mapProject!==active)return;
+   if(previewTourId&&p.kind!=='panorama')return;
+   if(previewTourId)state={...(state||{}),tourId:previewTourId};
    clearSelection(true);selected=p.id;showSplit(true);
    const isPano=p.kind==='panorama';
    if(!isPano && (p.marked||p.original)){
@@ -268,16 +271,16 @@ const mapUI=(()=>{
  };
  function list(){const root=$('mapPhotoList');root.replaceChildren();let n=0;for(const p of photos){const b=document.createElement('button');b.className='secondary wide map-photo-row';const title=document.createElement('strong');title.textContent=p.kind==='panorama'?'360° · '+(p.caption||p.originalName||`Панорама ${++n}`):photoPointLabel(p);if(p.kind!=='panorama')b.title=photoDisplayName(p);const info=document.createElement('small');info.textContent=gpsOK(p)?`${p.gps.lat.toFixed(5)}, ${p.gps.lon.toFixed(5)}`:'Без координат';b.append(title,info);b.onclick=()=>select(p,true);root.append(b)}if(!photos.length)root.textContent='В проекте ещё нет сохранённых снимков.';$('mapStats').textContent=`${photos.filter(p=>p.kind!=='panorama').length} фото · ${photos.filter(p=>p.kind==='panorama').length} панорам · ${photos.filter(gpsOK).length} с координатами · ${photos.filter(p=>!gpsOK(p)).length} без координат`}
  function boundaryStatus(name=''){ $('boundaryStatus').textContent=shapes.length?`${name} · ${shapes.length} геометрий · локально`:'Границы не загружены';$('clearBoundary').disabled=true }
- async function open(state=null){const token=++run;clearSelection();mapProject=active;loc=recentGPS&&Date.now()-recentGPS.timestamp<30000?{...recentGPS}:null;selectLayer(state?.base||'');$('exportPanel').hidden=true;
+ async function open(state=null,requestedTour=null){const token=++run,pid=active;clearSelection();mapProject=pid;previewTourId=mapPreview?(requestedTour||state?.previewTourId||null):null;loc=recentGPS&&Date.now()-recentGPS.timestamp<30000?{...recentGPS}:null;selectLayer(state?.base||'');$('exportPanel').hidden=true;
    $('moveStatus').textContent='';$('undoMove').disabled=!undoByProject.has(active);
    if(state?.layers) for(const [key,on] of Object.entries(state.layers))$(key).checked=on;
-   setSplit(state?.percent||50);$('mapSettings').open=!!state?.settings;$('mapName').textContent=project()?.name||'Нет проекта';$('mapStatus').textContent='Загрузка локальных данных…';photos=[];shapes=[];list();boundaryStatus();renderBoundaryHistory(null);$('boundaryInput').disabled=!active;$('exportGeoJSON').disabled=true;$('exportKML').disabled=true;resize();if(!active){$('mapStatus').textContent='Сначала создай проект.';fit();return}let errors=[];const [p,b,t]=await Promise.allSettled([getPhotos(active),boundaryRead(active),tourStore.list(active)]);if(token!==run||screen!=='map')return;if(p.status==='fulfilled')photos=p.value.map(normalizePhoto).sort((a,b)=>String(b.time).localeCompare(String(a.time)));else errors.push('Не удалось прочитать снимки');if(t.status==='fulfilled')photos.push(...t.value.map(normalizePhoto));else errors.push('Не удалось прочитать панорамы');if(b.status==='fulfilled'&&b.value){shapes=b.value.shapes||[];boundaryStatus(b.value.name);renderBoundaryHistory(b.value)}else if(b.status==='rejected')errors.push('Не удалось прочитать границы');list();resize();fit();if(!allCoords().length&&loc){setCenter(...projectXY(loc.lon,loc.lat));zoom=17;draw()}$('mapStatus').textContent=errors.join('. ')||'Выберите точку на карте или в списке. Точку можно перетащить в новое место.';updateExport();const request=pendingPhotoId;pendingPhotoId=null;
+   setSplit(state?.percent||50);$('mapSettings').open=!!state?.settings;$('mapName').textContent=project()?.name||'Нет проекта';$('mapStatus').textContent='Загрузка локальных данных…';photos=[];shapes=[];list();boundaryStatus();renderBoundaryHistory(null);$('boundaryInput').disabled=!active;$('exportGeoJSON').disabled=true;$('exportKML').disabled=true;resize();if(!active){$('mapStatus').textContent='Сначала создай проект.';fit();return}let errors=[];const tourKey=previewTourId;const [p,b,t,rt]=await Promise.allSettled([tourKey?Promise.resolve([]):getPhotos(pid),boundaryRead(pid),tourStore.list(pid),tourKey?tourStore.routes(pid):Promise.resolve([])]);if(token!==run||screen!=='map'||pid!==active)return;if(p.status==='fulfilled')photos=p.value.filter(x=>x.projectId===pid).map(normalizePhoto).sort((a,b)=>String(b.time).localeCompare(String(a.time)));else errors.push('Не удалось прочитать снимки');if(t.status==='fulfilled'){let rows=t.value.filter(x=>x.projectId===pid);if(tourKey){const selectedTour=rt.status==='fulfilled'&&rt.value.find(x=>x.id===tourKey&&x.projectId===pid);if(!selectedTour){rows=[];errors.push('Выбранный тур недоступен.');}else{const allowed=new Set(selectedTour.members.filter(k=>Object.hasOwn(selectedTour.nodes,k)));rows=rows.filter(x=>allowed.has(x.id));}}photos.push(...rows.map(normalizePhoto));}else errors.push('Не удалось прочитать панорамы');if(b.status==='fulfilled'&&b.value){shapes=b.value.shapes||[];boundaryStatus(b.value.name);renderBoundaryHistory(b.value)}else if(b.status==='rejected')errors.push('Не удалось прочитать границы');list();resize();fit();if(!allCoords().length&&loc){setCenter(...projectXY(loc.lon,loc.lat));zoom=17;draw()}$('mapStatus').textContent=errors.join('. ')||'Выберите точку на карте или в списке. Точку можно перетащить в новое место.';updateExport();const request=pendingPhotoId;pendingPhotoId=null;
    if(state?.center){setCenter(...state.center);zoom=state.zoom}
    const target=photos.find(r=>r.id===(request||state?.selected));
    if(target)select(target,!state?.center,state?.viewer);
    if(state?.focus && (target||state.focus==='map'))focusPane(state.focus);
    if(state?.detailScroll)$('mapDetail').scrollTop=state.detailScroll;draw();}
- function close(){focusPane();tours.resetMapLink();run++;requestSeq++;clearSelection();$('mapMarkers').replaceChildren();$('mapPhotoList').replaceChildren();$('exportPanel').hidden=true;$('exportText').value='';pendingExport=null;base=false;for(const image of tileCache.values()){image.onload=image.onerror=null;}tileCache.clear();photos=[];shapes=[];positions=[];pointers.clear();drag=null;gesture=null;$('dragGhost')?.remove();for(const key of ['mapSavePhoto','pointOCR','pointSave','pointClear','pointCenter','mapConnectScene'])$(key).onclick=null;}
+ function close(){focusPane();tours.resetMapLink();previewTourId=null;run++;requestSeq++;clearSelection();$('mapMarkers').replaceChildren();$('mapPhotoList').replaceChildren();$('exportPanel').hidden=true;$('exportText').value='';pendingExport=null;base=false;for(const image of tileCache.values()){image.onload=image.onerror=null;}tileCache.clear();photos=[];shapes=[];positions=[];pointers.clear();drag=null;gesture=null;$('dragGhost')?.remove();for(const key of ['mapSavePhoto','pointOCR','pointSave','pointClear','pointCenter','mapConnectScene'])$(key).onclick=null;}
  function back(){if(workspace.dataset.focus){focusPane();return true}if(placing){setPlacement(false);return true}if($('pointEditor').open){$('pointEditor').open=false;return true}if($('mapSettings').open){$('mapSettings').open=false;return true}if(selected||!$('mapDetail').hidden){clearSelection();draw();return true}return false;}
  function updateExport(){const noData=!photos.some(gpsOK)&&!shapes.length;$('exportGeoJSON').disabled=noData;$('exportKML').disabled=noData}
  function elements(n,name){return Array.from(n.getElementsByTagNameNS('*',name))}
@@ -357,7 +360,7 @@ $('exportGeoJSON').onclick=()=>prepareExport(JSON.stringify({type:'FeatureCollec
  });
  function snapshotView(){
    const layers={};for(const key of ['showBounds','showPhotoPoints','showPanoPoints','showDirections'])layers[key]=$(key).checked;
-   return {center:center.slice(),zoom,selected,base,layers,percent:Number(divider.getAttribute('aria-valuenow')),settings:$('mapSettings').open,
+   return {center:center.slice(),zoom,selected,base,layers,previewTourId,percent:Number(divider.getAttribute('aria-valuenow')),settings:$('mapSettings').open,
      viewer:tours.workspaceState?.(),focus:workspace.dataset.focus,detailScroll:$('mapDetail').scrollTop};
  }
  return {open,close,back,snapshotView,selectById,resize,get busy(){return changingPoint}};

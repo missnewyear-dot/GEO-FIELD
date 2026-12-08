@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><meta name="theme-color" content="#111111"><title>GEO FIELD 0.10.2.2</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><meta name="theme-color" content="#111111"><title>GEO FIELD 0.10.3</title>
 <script>
 /* Telegram exposes its native bridge or launch parameters inside its WebView. */
 let telegramLaunch=!!(window.TelegramWebviewProxy || window.external?.notify || window.webkit?.messageHandlers?.performAction || window.parent!==window || /tgWebApp(?:Platform|Version|Data)=/.test(location.hash));
@@ -24,7 +24,7 @@ if(navigator.onLine && telegramLaunch){
 <link rel="stylesheet" href="photo-library.css">
 <link rel="stylesheet" href="tour-ui.css">
 </head><body><main>
-<header><button type="button" class="back-button secondary" id="appBack" hidden>‹ Назад</button><div class="logo">GF</div><div><h1>GEO FIELD</h1><small>ГЕКТАР ГРУПП · ИГДИ</small></div><span class="version">v0.10.2.2</span><button id="exitApp" class="secondary" hidden>Выйти</button></header>
+<header><button type="button" class="back-button secondary" id="appBack" hidden>‹ Назад</button><div class="logo">GF</div><div><h1>GEO FIELD</h1><small>ГЕКТАР ГРУПП · ИГДИ</small></div><span class="version">v0.10.3</span><button id="exitApp" class="secondary" hidden>Выйти</button></header>
 <section id="home">
 <div class="project-head"><label for="active">Активный проект</label><button class="text-btn" data-go="projects">Проекты</button></div>
 <select id="active"></select><p class="sub" id="homeStatus" aria-live="polite"></p>
@@ -790,8 +790,9 @@ const id=()=>crypto.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).
 try{projects=JSON.parse(localStorage.getItem('gf-projects')||'[]');if(!Array.isArray(projects))projects=[];active=localStorage.getItem('gf-active')||''}catch(e){projects=[]}if(!projects.some(p=>p.id===active))active=projects[0]?.id||'';
 const project=()=>projects.find(p=>p.id===active);const finite=n=>typeof n==='number'&&Number.isFinite(n); const direction=h=>['С','СВ','В','ЮВ','Ю','ЮЗ','З','СЗ'][Math.round(h/45)%8];
 function selectProject(key) {
+ if(!projects.some(p=>p.id===key)){ $('active').value=active; return false; }
  if(key!==active && (GF.busy()||draft)){ $('active').value=active; alert('Сначала завершите сохранение или несохранённый кадр.');return false;}
- try { localStorage.setItem('gf-active',key); active=key; return true; }
+ try { const previous=active;localStorage.setItem('gf-active',key);active=key;if(previous!==key){pendingPhotoId=null;window.dispatchEvent(new CustomEvent('geo-project-changed',{detail:{previous,projectId:key}}));}return true; }
  catch { alert('Не удалось сохранить выбор проекта. Проверьте доступ к локальному хранилищу.'); return false; }
 }
 async function createProject(name) {
@@ -812,7 +813,7 @@ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go)
  if(!name||submit.disabled)return;if(GF.busy()||draft){alert('Завершите текущие операции перед созданием проекта.');return;}submit.disabled=true;
  try{if(await createProject(name)){$('projectName').value='';go('home')}}finally{submit.disabled=false}
 };
-$('active').onchange=e=>{selectProject(e.target.value);renderProjects();refreshHome()};
+$('active').onchange=e=>{const before=active;if(selectProject(e.target.value)&&before!==active)go('home',{recover:true});else{renderProjects();refreshHome();}};
 window.addEventListener('storage',e=>{
  if(e.key!=='gf-projects'||!e.newValue)return;
  try{const items=JSON.parse(e.newValue);if(Array.isArray(items)){projects=items;renderProjects();if(screen==='home')refreshHome()}}catch{}
