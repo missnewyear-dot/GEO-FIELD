@@ -50,3 +50,68 @@ body.pane-focused { overflow:hidden; }
  #map #mapDetailImg { min-height:100px; }
 }
 @media (max-width:500px) { .map-heading #openMapSettings { margin-left:0; } .detail-bar button { font-size:.78rem; } }
+/* v0.10.4: a tour map and the panorama share one workspace. */
+#mapWorkspace.tour-mode { position:relative; height:clamp(340px,72dvh,100vh); min-width:0; }
+#mapWorkspace.tour-mode.split:not([data-focus]) { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(0,1fr); gap:4px; }
+#mapWorkspace.tour-mode #mapDivider { display:none!important; }
+#mapWorkspace.tour-mode #mapPane { position:relative; padding:0; overflow:hidden; min-height:0; }
+#mapWorkspace.tour-mode #mapPane .map-frame { flex:1 1 0; min-height:0; min-width:0; margin:0; border:0; border-radius:0; }
+#mapWorkspace.tour-mode #mapPane .map-frame canvas { height:100%; min-height:0; }
+#mapWorkspace.tour-mode #mapPane .map-actions { position:absolute; z-index:5; left:8px; top:54px; right:52px; gap:4px; }
+#mapWorkspace.tour-mode #mapPane .map-actions button { background:#202522ed; color:white; border:1px solid #676b64; }
+#mapWorkspace.tour-mode #mapCenter { display:none; }
+#mapWorkspace.tour-mode .map-north { top:auto; bottom:42px; left:8px; }
+#mapWorkspace.tour-mode #mapDetail { position:relative; min-width:0; min-height:0; }
+#mapWorkspace.tour-mode.tour-pano #mapDetail { padding:0; overflow:hidden; }
+#mapWorkspace.tour-mode.tour-pano #mapDetail .detail-bar { position:absolute; z-index:5; top:8px; left:8px; right:8px; background:#181c1be8; padding:5px; border-radius:8px; gap:5px; flex-wrap:wrap; }
+#mapWorkspace.tour-mode.tour-pano #mapDetailTitle { flex:1 1 75px; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:.86rem; }
+#mapWorkspace.tour-mode.tour-pano #mapClosePhoto { display:none; }
+#mapWorkspace.tour-mode.tour-pano #mapDetailText { display:none; }
+#mapWorkspace.tour-mode.tour-pano #mapSphere, #mapWorkspace.tour-mode.tour-pano #mapSphere .tour-workspace { position:absolute; inset:0; width:100%; height:100%; min-height:0; }
+#mapWorkspace.tour-mode.tour-pano #mapSphere #sceneFrame { position:absolute; inset:0; margin:0; width:100%; height:100%; border:0; border-radius:0; }
+#mapWorkspace.tour-mode.tour-pano #mapSphere #panoView { height:100%!important; width:100%; }
+#mapWorkspace.tour-mode #sceneStatus { position:absolute; left:8px; right:8px; bottom:8px; z-index:4; margin:0; padding:5px 8px; max-height:3.8em; overflow:auto; background:#111c; border-radius:6px; font-size:.75rem; pointer-events:none; }
+#mapWorkspace.tour-mode #sceneStatus:empty { display:none; }
+#mapWorkspace.tour-mode #tourCancelPlacement { position:absolute; z-index:6; bottom:60px; right:8px; }
+#tourBack { position:absolute; z-index:8; top:8px; left:8px; background:#202522f5; color:white; min-height:38px; padding:8px 12px; border:1px solid #737971; }
+#tourMiniToggle { min-height:36px; }
+#mapWorkspace.tour-mode[data-focus] { height:100%; height:100dvh; padding:0; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+#mapWorkspace.tour-mode[data-focus] #tourBack { top:max(8px,env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px)); left:max(8px,env(safe-area-inset-left)); }
+#mapWorkspace.tour-mode[data-focus="map"] #mapPane .map-actions { top:calc(max(8px,env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px)) + 46px); }
+#mapWorkspace.tour-mode[data-focus="media"].tour-pano #mapDetail { grid-column:1; grid-row:1; }
+#mapWorkspace.tour-mode[data-focus="media"].tour-pano #mapDetail .detail-bar { top:max(8px,env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px)); left:max(104px,calc(env(safe-area-inset-left) + 98px)); right:max(8px,env(safe-area-inset-right)); }
+#mapWorkspace.tour-mode[data-focus="media"].tour-pano #mapPane { display:flex; position:absolute; z-index:7; left:max(8px,env(safe-area-inset-left)); bottom:max(12px,env(safe-area-inset-bottom)); width:clamp(132px,34%,285px); height:clamp(105px,26%,218px); border:2px solid #f3f1e9; border-radius:10px; box-shadow:0 2px 12px #000b; }
+#mapWorkspace.tour-mode[data-focus="media"].tour-pano[data-mini="hidden"] #mapPane { display:none; }
+#mapWorkspace.tour-mode[data-focus="media"] #mapPane .map-actions,#mapWorkspace.tour-mode[data-focus="media"] #mapPane .map-north { display:none; }
+#mapWorkspace.tour-mode[data-focus="media"] #mapPane .map-zoom { top:4px; right:4px; gap:3px; }
+#mapWorkspace.tour-mode[data-focus="media"] #mapPane .map-zoom button { width:32px; height:32px; min-height:32px; font-size:18px; }
+#mapWorkspace.tour-mode[data-focus="media"] #mapPane .map-marker { width:29px; height:29px; min-height:29px; font-size:10px; }
+#mapWorkspace.tour-mode[data-focus="media"] #sceneStatus { left:auto; max-width:60%; bottom:max(12px,env(safe-area-inset-bottom)); }
+#mapWorkspace.tour-mode[data-focus="media"] #sceneStatus:empty { display:none; }
+#tourEditorDock { margin:12px 0; padding:12px; border:1px solid var(--line); border-radius:12px; background:#211f1d; }
+#tourEditorDock summary { cursor:pointer; font-weight:650; padding:6px 0; }
+#tourEditorDock .map-placement { margin:10px 0; }
+#tourEditorDock .tour-toolbar label:has(#sceneTourChoice) { display:none; }
+#map.tour-map-mode #mapPublication,#map.tour-map-mode #closeMapPreview,#map.tour-map-mode #mapPreviewLabel,#map.tour-map-mode #mapSettings .map-write,#map.tour-map-mode [data-go="archive"],#map.tour-map-mode #showPhotoPointsLabel,#map.tour-map-mode #showBoundsLabel { display:none!important; }
+#map .map-export-hidden { display:none!important; }
+#map.tour-map-mode #mapSettings .map-settings-note { display:none; }
+#map.tour-map-mode #mapPhotoList { max-height:250px; }
+body.pane-focused #tourEditorDock { display:none!important; }
+@media (orientation:portrait) and (max-width:900px) {
+ #mapWorkspace.tour-mode.split:not([data-focus]) { height:clamp(400px,76dvh,1000px); grid-template-columns:minmax(0,1fr); grid-template-rows:repeat(2,minmax(0,1fr)); }
+ #mapWorkspace.tour-mode #mapPane .map-actions { top:8px; left:101px; right:45px; }
+ #mapWorkspace.tour-mode #mapPane .map-actions button { font-size:.75rem; padding:4px 6px; min-height:34px; }
+ #mapWorkspace.tour-mode[data-focus="map"] #mapPane .map-actions { top:calc(max(8px,env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px)) + 44px); left:8px; }
+}
+@media (max-width:480px) {
+ #mapWorkspace.tour-mode[data-focus="media"] #mapDetailTitle { flex-basis:100%; }
+ #mapWorkspace.tour-mode #mapPane .map-actions { flex-wrap:wrap; }
+ #mapWorkspace.tour-mode #mapPane .map-actions button { font-size:.72rem; }
+ #mapWorkspace.tour-mode #sceneStatus { font-size:.7rem; }
+}
+/* The fullscreen modifier must win over the normal relative workspace. */
+#mapWorkspace.tour-mode[data-focus] { position:fixed; inset:0; z-index:9; margin:0; border:0; border-radius:0; }
+#mapWorkspace.tour-mode[data-focus="media"] .pnlm-controls-container { top:85px; }
+#mapWorkspace.tour-mode.tour-pano .pnlm-controls-container { top:62px; }
+#mapWorkspace.tour-mode #mapPane .map-placement { display:none; }
+

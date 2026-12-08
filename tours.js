@@ -65,7 +65,7 @@ const tours = (() => {
   $('placeInfo').textContent = 'Указать метку на сфере';
   editor.querySelector('p.sub').textContent = 'Для калибровки севера и начального взгляда наведите центр кадра. Для стрелки или метки выберите место на сфере.';
   const cancelPlace = button('Отменить размещение',() => { setPlacement(null); status('Размещение отменено.'); });
-  cancelPlace.hidden = true; $('sceneStatus').after(cancelPlace);
+  cancelPlace.id='tourCancelPlacement';cancelPlace.hidden = true; $('sceneStatus').after(cancelPlace);
   function options(el,rows,key) {
     el.replaceChildren(...rows.map(r => new Option(r.name || r.caption,r.id)));
     el.value = key || '';
@@ -361,6 +361,7 @@ const tours = (() => {
   };
   function setPlacement(value) {
     placement = value; cancelPlace.hidden = !value;
+    if(value&&panel)$('mapWorkspace').scrollIntoView({block:'start'});
     $('sceneFrame').classList.toggle('placing',!!value);
     if (value) status('Нажмите на нужное место внутри сферы. Сферу можно повернуть перед выбором.');
   }

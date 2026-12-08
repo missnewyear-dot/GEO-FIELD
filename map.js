@@ -11,6 +11,35 @@ const mapUI=(()=>{
  const inMapScope=p=>!!p&&p.projectId===mapProject&&(previewTourId?p.kind==='panorama':mapProject===active&&p.kind!=='panorama');
  const undoByProject=new Map();
  const workspace=$('mapWorkspace'), divider=$('mapDivider');
+ const tourBack=document.createElement('button');tourBack.type='button';tourBack.id='tourBack';tourBack.textContent='‹ К туру';tourBack.hidden=true;workspace.append(tourBack);
+ tourBack.onclick=()=>backToTour();
+ const miniToggle=document.createElement('button');miniToggle.type='button';miniToggle.id='tourMiniToggle';miniToggle.className='secondary';miniToggle.textContent='Скрыть карту';miniToggle.hidden=true;$('mediaFocus').after(miniToggle);
+ const dock=document.createElement('details');dock.id='tourEditorDock';dock.hidden=true;const dockHeading=document.createElement('summary');dockHeading.textContent='Редактирование панорамы';dock.append(dockHeading);workspace.after(dock);
+ const movedControls=[];
+ const isTour=()=>!!previewTourId;
+ function restoreTourControls(){for(const {el,marker} of movedControls.splice(0))if(marker.parentNode)marker.replaceWith(el);dock.hidden=true;}
+ function moveControl(el){if(!el||!el.parentNode)return;const marker=document.createComment('tour-control');el.before(marker);movedControls.push({el,marker});dock.append(el);}
+ function dockTourControls(){
+   const controls=$('mapSphere').querySelector('.tour-workspace');if(!controls)return;
+   for(const el of [...controls.children])if(!['sceneFrame','sceneStatus','tourCancelPlacement'].includes(el.id))moveControl(el);
+   for(const el of [$('mapSceneActions'),$('pointEditor'),$('mapPane').querySelector('.map-placement')])moveControl(el);
+   dock.hidden=mapPreview;
+ }
+ function syncTourButtons(){
+   const tour=isTour(),focused=workspace.dataset.focus==='media',miniHidden=workspace.dataset.mini==='hidden';
+   tourBack.hidden=!tour;miniToggle.hidden=!(tour&&focused&&workspace.classList.contains('tour-pano'));
+   miniToggle.textContent=miniHidden?'Показать карту':'Скрыть карту';miniToggle.setAttribute('aria-pressed',String(!miniHidden));
+ }
+ miniToggle.onclick=()=>{if(!isTour()||workspace.dataset.focus!=='media')return;if(workspace.dataset.mini==='hidden')delete workspace.dataset.mini;else workspace.dataset.mini='hidden';syncTourButtons();resize();};
+ function setTourMode(on){
+   workspace.classList.toggle('tour-mode',on);$('map').classList.toggle('tour-map-mode',on);
+   $('mapFit').textContent=on?'Все точки':'Весь объект';$('mapClosePhoto').textContent=on?'Закрыть список':'Закрыть';
+   const listTitle=$('mapPhotoList').previousElementSibling?.previousElementSibling;if(listTitle?.tagName==='H3')listTitle.textContent=on?'Панорамы тура':'Точки проекта';
+   if(screen==='map')$('appBack').hidden=on;
+   if(!on){delete workspace.dataset.mini;workspace.classList.remove('tour-pano');dock.hidden=true;dock.open=false;}
+   syncTourButtons();
+ }
+
  const providers={
    osm:{kind:'ordinary',url:(z,x,y)=>'https://tile.openstreetmap.org/'+z+'/'+x+'/'+y+'.png',
      credit:'OpenStreetMap',license:'https://www.openstreetmap.org/copyright'}
@@ -108,18 +137,21 @@ const mapUI=(()=>{
  function endPointer(e){const p=xy(e);if(e.type==='pointerup'&&pointers.size===1&&drag&&!drag.moved){const nearest=positions.map(q=>({...q,d:Math.hypot(q.x-p[0],q.y-p[1])})).sort((a,b)=>a.d-b.d)[0];if(placing)placeAt(p[0],p[1]);else if(nearest&&nearest.d<=23)select(nearest.p)}pointers.delete(e.pointerId);drag=null;gesture=null}
  canvas.addEventListener('pointerup',endPointer);canvas.addEventListener('pointercancel',endPointer);canvas.addEventListener('wheel',e=>{e.preventDefault();zoomAt(zoom+(e.deltaY<0?1:-1),...xy(e))},{passive:false});
  function focusPane(which=''){
+   if(which==='media'&&!workspace.classList.contains('split'))return;
+   if(which==='media'&&workspace.dataset.focus!=='media')delete workspace.dataset.mini;
    if(which){workspace.dataset.focus=which}else delete workspace.dataset.focus;
+   if(which!=='media')delete workspace.dataset.mini;
    document.body.classList.toggle('pane-focused',!!which);
    for(const [key,name,label] of [['mapFocus','map','Развернуть карту'],['mediaFocus','media','Развернуть материал']]){
-     $(key).textContent=which===name?'Вернуть обе области':label;
+     $(key).textContent=which===name?(isTour()?'Две области':'Вернуть обе области'):(isTour()&&name==='media'?'На весь экран':label);
      $(key).setAttribute('aria-pressed',String(which===name));
    }
-   resize();tours.resize?.();
+   syncTourButtons();resize();tours.resize?.();
  }
  function showSplit(on){
-   workspace.classList.toggle('split',on);divider.hidden=!on;$('mapDetail').hidden=!on;
+   workspace.classList.toggle('split',on);divider.hidden=!on||isTour();$('mapDetail').hidden=!on;
    if(!on && workspace.dataset.focus==='media')focusPane();
-   resize();
+   syncTourButtons();resize();
  }
  function setPlacement(enabled){
    placing=enabled;$('fieldMap').classList.toggle('placing',enabled);
@@ -127,7 +159,7 @@ const mapUI=(()=>{
    $('mapPlace').setAttribute('aria-pressed',String(enabled));
  }
  function clearSelection(keepLayout=false){
-   setPlacement(false);viewSector=null;tours.unmountMap();$('mapSphere').hidden=true;
+   setPlacement(false);viewSector=null;restoreTourControls();tours.unmountMap();$('mapSphere').hidden=true;workspace.classList.remove('tour-pano');syncTourButtons();
    $('mapSceneActions').hidden=true;$('clusterList')?.remove();
    $('mapSavePhoto').hidden=false;$('pointEditor').hidden=true;$('pointEditor').open=false;
    $('pointCross').hidden=true;$('mapPlace').hidden=true;
@@ -141,6 +173,7 @@ const mapUI=(()=>{
    if(previewTourId)state={...(state||{}),tourId:previewTourId};
    clearSelection(true);selected=p.id;showSplit(true);
    const isPano=p.kind==='panorama';
+   workspace.classList.toggle('tour-pano',isTour()&&isPano);syncTourButtons();
    if(!isPano && (p.marked||p.original)){
      mapURL=URL.createObjectURL(p.marked||p.original);$('mapDetailImg').src=mapURL;$('mapDetailImg').hidden=false;
    }
@@ -154,6 +187,7 @@ const mapUI=(()=>{
      tours.mountMap($('mapSphere'),p.id,{readOnly:mapPreview,state,onNavigate:key=>selectById(key,true),onView:value=>{
        if(selected===p.id){viewSector=value;draw()}
      }});
+     if(isTour())dockTourControls();
    }
    if(!mapPreview){editPoint(p);$('mapPlace').hidden=false}
    if(pan&&gpsOK(p)){setCenter(...projectXY(p.gps.lon,p.gps.lat));zoom=Math.max(zoom,16)}
@@ -217,7 +251,7 @@ const mapUI=(()=>{
  }
  $('mapPlace').onclick=()=>{
    setPlacement(!placing);
-   $('moveStatus').textContent=placing?'Нажмите место съёмки на карте.':'';
+   $('moveStatus').textContent=placing?'Нажмите место съёмки на карте.':'';if(placing&&isTour())workspace.scrollIntoView({block:'start'});
  };
  $('undoMove').onclick=()=>{
    const last=undoByProject.get(undoScope()),p=photos.find(r=>r.id===last?.id);
@@ -274,12 +308,13 @@ const mapUI=(()=>{
  function list(){const root=$('mapPhotoList');root.replaceChildren();let n=0;for(const p of photos){const b=document.createElement('button');b.className='secondary wide map-photo-row';const title=document.createElement('strong');title.textContent=p.kind==='panorama'?'360° · '+(p.caption||p.originalName||`Панорама ${++n}`):photoPointLabel(p);if(p.kind!=='panorama')b.title=photoDisplayName(p);const info=document.createElement('small');info.textContent=gpsOK(p)?`${p.gps.lat.toFixed(5)}, ${p.gps.lon.toFixed(5)}`:'Без координат';b.append(title,info);b.onclick=()=>select(p,true);root.append(b)}if(!photos.length)root.textContent=previewTourId?'В этом фототуре ещё нет панорам.':'В проекте ещё нет сохранённых снимков.';$('mapStats').textContent=`${photos.filter(p=>p.kind!=='panorama').length} фото · ${photos.filter(p=>p.kind==='panorama').length} панорам · ${photos.filter(gpsOK).length} с координатами · ${photos.filter(p=>!gpsOK(p)).length} без координат`}
  function boundaryStatus(name=''){ $('boundaryStatus').textContent=shapes.length?`${name} · ${shapes.length} геометрий · локально`:'Границы не загружены';$('clearBoundary').disabled=true }
  async function open(state=null,requestedTour=null){
-   const token=++run,pid=active;clearSelection();previewTourId=requestedTour||state?.previewTourId||null;const tourKey=previewTourId;mapProject=tourKey?'':pid;mapTourName='';
+   const token=++run,pid=active;clearSelection();previewTourId=requestedTour||state?.previewTourId||null;const tourKey=previewTourId;mapProject=tourKey?'':pid;mapTourName='';setTourMode(!!tourKey);
    loc=recentGPS&&Date.now()-recentGPS.timestamp<30000?{...recentGPS}:null;selectLayer(state?.base||'');$('exportPanel').hidden=true;
    $('moveStatus').textContent='';$('undoMove').disabled=!undoByProject.has(undoScope());
    if(state?.layers)for(const [key,on] of Object.entries(state.layers))$(key).checked=on;
    // Tour maps never display project photos or boundaries. Keep the ordinary map unchanged.
-   setSplit(state?.percent||50);$('mapSettings').open=!!state?.settings;
+   setSplit(tourKey?50:(state?.percent||50));$('mapSettings').open=!!state?.settings;
+   if(tourKey&&!state?.layers)$('showPanoPoints').checked=true;
    $('mapName').textContent=tourKey?'Фототур':project()?.name||'Нет проекта';$('mapStatus').textContent='Загрузка локальных данных…';
    photos=[];shapes=[];list();boundaryStatus();renderBoundaryHistory(null);$('boundaryInput').disabled=!!tourKey||!pid;$('exportGeoJSON').disabled=true;$('exportKML').disabled=true;resize();
    if(!tourKey&&!pid){$('mapStatus').textContent='Сначала создай проект.';fit();return;}
@@ -304,9 +339,9 @@ const mapUI=(()=>{
    if(state?.center){setCenter(...state.center);zoom=state.zoom}
    const target=photos.find(r=>r.id===(request||state?.selected));
    if(target)select(target,!state?.center,state?.viewer);
-   if(state?.focus && (target||state.focus==='map'))focusPane(state.focus);
+   if(state?.focus && (target||state.focus==='map')){focusPane(state.focus);if(state.focus==='media'&&state.miniHidden){workspace.dataset.mini='hidden';syncTourButtons();resize();}}
    if(state?.detailScroll)$('mapDetail').scrollTop=state.detailScroll;draw();}
- function close(){focusPane();tours.resetMapLink();previewTourId=null;mapTourName='';run++;requestSeq++;clearSelection();$('mapMarkers').replaceChildren();$('mapPhotoList').replaceChildren();$('exportPanel').hidden=true;$('exportText').value='';pendingExport=null;base=false;for(const image of tileCache.values()){image.onload=image.onerror=null;}tileCache.clear();photos=[];shapes=[];positions=[];pointers.clear();drag=null;gesture=null;$('dragGhost')?.remove();for(const key of ['mapSavePhoto','pointOCR','pointSave','pointClear','pointCenter','mapConnectScene'])$(key).onclick=null;}
+ function close(){focusPane();tours.resetMapLink();previewTourId=null;mapTourName='';run++;requestSeq++;clearSelection();setTourMode(false);$('mapMarkers').replaceChildren();$('mapPhotoList').replaceChildren();$('exportPanel').hidden=true;$('exportText').value='';pendingExport=null;base=false;for(const image of tileCache.values()){image.onload=image.onerror=null;}tileCache.clear();photos=[];shapes=[];positions=[];pointers.clear();drag=null;gesture=null;$('dragGhost')?.remove();for(const key of ['mapSavePhoto','pointOCR','pointSave','pointClear','pointCenter','mapConnectScene'])$(key).onclick=null;}
  function back(){if(workspace.dataset.focus){focusPane();return true}if(placing){setPlacement(false);return true}if($('pointEditor').open){$('pointEditor').open=false;return true}if($('mapSettings').open){$('mapSettings').open=false;return true}if(selected||!$('mapDetail').hidden){clearSelection();draw();return true}return false;}
  function updateExport(){const noData=!photos.some(gpsOK)&&!shapes.length;$('exportGeoJSON').disabled=noData;$('exportKML').disabled=noData}
  function elements(n,name){return Array.from(n.getElementsByTagNameNS('*',name))}
@@ -343,7 +378,7 @@ $('exportGeoJSON').onclick=()=>prepareExport(JSON.stringify({type:'FeatureCollec
  $('mapFocus').onclick=()=>focusPane(workspace.dataset.focus==='map'?'':'map');
  $('mediaFocus').onclick=()=>focusPane(workspace.dataset.focus==='media'?'':'media');
  function setSplit(value){
-   const pct=Math.max(15,Math.min(85,value));
+   const pct=isTour()?50:Math.max(15,Math.min(85,value));
    workspace.style.setProperty('--split',pct+'%');divider.setAttribute('aria-valuenow',String(Math.round(pct)));
    divider.setAttribute('aria-orientation',stacked()?'horizontal':'vertical');
  }
@@ -361,7 +396,7 @@ $('exportGeoJSON').onclick=()=>prepareExport(JSON.stringify({type:'FeatureCollec
  $('pointEditor').ontoggle=()=>{
    $('pointCross').hidden=!$('pointEditor').open || $('pointEditor').hidden || mapPreview;
  };
- $('openMapSettings').onclick=()=>{$('mapSettings').open=true;$('mapSettings').scrollIntoView({block:'start'})};
+ $('openMapSettings').onclick=()=>{const settings=$('mapSettings');settings.open=!settings.open;if(settings.open)settings.scrollIntoView({block:'start'});};
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&workspace.dataset.focus)focusPane()});
  const resizeMedia=()=>{
    const pane=$('mapDetail');if(screen!=='map'||pane.hidden)return;
@@ -387,8 +422,8 @@ $('exportGeoJSON').onclick=()=>prepareExport(JSON.stringify({type:'FeatureCollec
  function snapshotView(){
    const layers={};for(const key of ['showBounds','showPhotoPoints','showPanoPoints','showDirections'])layers[key]=$(key).checked;
    return {center:center.slice(),zoom,selected,base,layers,previewTourId,percent:Number(divider.getAttribute('aria-valuenow')),settings:$('mapSettings').open,
-     viewer:tours.workspaceState?.(),focus:workspace.dataset.focus,detailScroll:$('mapDetail').scrollTop};
+     viewer:tours.workspaceState?.(),focus:workspace.dataset.focus,miniHidden:workspace.dataset.mini==='hidden',detailScroll:$('mapDetail').scrollTop};
  }
- return {open,close,back,snapshotView,selectById,resize,get busy(){return changingPoint}};
+ return {open,close,back,snapshotView,selectById,resize,isTour,get busy(){return changingPoint}};
 
 })();

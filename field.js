@@ -20,8 +20,16 @@ function syncBackButton() {
     try { if(screen==='home')back?.hide();else back?.show(); } catch {}
   }
 }
+function backToTour(){
+  if(screen!=='map'||!mapUI.isTour())return;
+  if(GF.busy()||draft){alert('Завершите текущую операцию перед возвращением к туру.');return;}
+  let i=navigation.length-1;while(i>=0&&navigation[i].screen!=='panorama')i--;
+  if(i>=0){const entry=navigation[i];navigation.splice(i+1);go('panorama',{back:true,restore:entry});}
+  else go('panorama',{back:true});
+}
 function navBack() {
   if(GF.closeTop())return;
+  if(screen==='map'&&mapUI.isTour()){backToTour();return;}
   if(screen==='map'&&mapUI.back())return;
   const entry=navigation.at(-1);
   go(entry?.screen||'home',{back:true,restore:entry});
@@ -398,30 +406,53 @@ $('saveBtn').onclick = async () => {
   finally { setSaving(false); }
 };
 function prepareOffline() {
-  const output=$('offlineStatus');
-  if(!('serviceWorker' in navigator)){
-    output.textContent='Автономный перезапуск недоступен в этом браузере.';return;
-  }
-  output.textContent='Подготовка приложения для автономной работы…';
-  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(registration=>{
-    const report=()=>{
-      if(registration.active)output.textContent='Приложение готово к автономному запуску. Внешняя подложка требует интернета.';
-      else if(registration.installing?.state==='redundant' || !registration.installing)output.textContent='Автономная копия приложения пока недоступна.';
-    };
-    registration.installing?.addEventListener('statechange',report);
-    report();
-    const updateButton=document.createElement('button');updateButton.type='button';updateButton.className='secondary wide';updateButton.textContent='Применить обновление';updateButton.hidden=true;output.after(updateButton);
-    let requested=false;const readyUpdate=()=>{updateButton.hidden=!registration.waiting;};
-    registration.addEventListener('updatefound',()=>registration.installing?.addEventListener('statechange',readyUpdate));
-    updateButton.onclick=()=>{if(GF.busy()||draft){alert('Завершите текущие операции перед обновлением.');return}if(registration.waiting){requested=true;registration.waiting.postMessage('GEO_ACTIVATE_UPDATE');}};
-    navigator.serviceWorker.addEventListener('controllerchange',()=>{if(requested&&!GF.busy()&&!draft)location.reload();else if(requested)output.textContent='Обновление готово. Перезапустите приложение после сохранения.';});
-    readyUpdate();registration.update().catch(()=>{});
-    navigator.serviceWorker.ready.then(()=>{output.textContent='Приложение готово к автономному запуску. Внешняя подложка требует интернета.';readyUpdate();});
-  }).catch(()=>{output.textContent='Браузер не смог сохранить автономную копию приложения.'});
+  const output=$('offlineStatus'), installed=GF.version||'0.10.4';
+  const info=document.createElement('p');info.className='sub';info.textContent='Установлена: v'+installed+' · Доступная: не проверена';
+  const check=document.createElement('button');check.type='button';check.className='secondary wide';check.textContent='Проверить обновления';
+  const apply=document.createElement('button');apply.type='button';apply.className='wide';apply.textContent='Применить обновление';apply.hidden=true;
+  output.after(info,check,apply);
+  let registration=null, remote='', checking=false, requested=false, reloadOnly=false;
+  const setInfo=()=>{info.textContent='Установлена: v'+installed+' · Доступная: '+(remote?'v'+remote:'не проверена');};
+  function sync(){const waiting=registration?.waiting;apply.hidden=!(waiting||reloadOnly);apply.textContent=waiting?'Применить обновление':'Перезагрузить приложение';check.disabled=checking;}
+  function watch(worker){if(!worker)return;worker.addEventListener('statechange',()=>{sync();if(worker.state==='installed'&&registration?.waiting)output.textContent='Новая автономная версия готова к применению.';if(worker.state==='redundant'&&!registration?.waiting)output.textContent='Не удалось подготовить новую автономную копию. Повторите проверку.';});}
+  const supported='serviceWorker' in navigator;
+  const regPromise=supported?navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
+    registration=reg;watch(reg.installing);reg.addEventListener('updatefound',()=>watch(reg.installing));
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!requested)return;requested=false;if(!GF.busy()&&!draft)location.reload();else{reloadOnly=true;output.textContent='Обновление готово. Завершите операции и перезагрузите приложение.';sync();}});
+    output.textContent=reg.waiting?'Новая версия готова к применению.':reg.active?'Автономная копия приложения доступна.':'Подготовка автономной копии…';sync();
+    if(!reg.active)navigator.serviceWorker.ready.then(()=>{if(!checking&&!reg.waiting)output.textContent='Автономная копия приложения доступна.';sync();});
+    reg.update().catch(()=>{});return reg;
+  }).catch(()=>{output.textContent='Автономное обновление недоступно в этом браузере. Ручная проверка доступна.';return null;}):Promise.resolve(null);
+  if(!supported)output.textContent='Автономное обновление недоступно. Ручная проверка доступна.';
+  check.onclick=async()=>{
+    if(checking)return;checking=true;remote='';reloadOnly=false;setInfo();sync();output.textContent='Проверка опубликованной версии…';
+    try{
+      const url=new URL('./sw.js',location.href);url.searchParams.set('gf_check',String(Date.now()));
+      const response=await GF.wait(fetch(url,{cache:'no-store'}),12000,'release-check');if(!response.ok)throw Error('HTTP '+response.status);
+      const source=await GF.wait(response.text(),12000,'release-text');const m=source.match(/const\s+releaseVersion\s*=\s*['"](\d+(?:\.\d+){2,3})['"]/);if(!m)throw Error('Не удалось определить опубликованную версию.');
+      remote=m[1];setInfo();
+      const reg=await GF.wait(regPromise,12000,'service-worker-register');
+      if(reg){
+        if(!reg.waiting)await GF.wait(reg.update(),15000,'service-worker-update');
+        if(reg.installing&&!reg.waiting){const worker=reg.installing;await GF.wait(new Promise(resolve=>{const done=()=>{if(['installed','activated','redundant'].includes(worker.state)){worker.removeEventListener('statechange',done);resolve();}};worker.addEventListener('statechange',done);done();}),20000,'service-worker-install');}
+        if(reg.waiting)output.textContent='Обновление загружено. Нажмите «Применить обновление».';
+        else if(remote===installed)output.textContent='Установлена актуальная версия.';
+        else{reloadOnly=true;output.textContent='На сервере другая версия. Перезагрузите приложение и повторите проверку, если версия не изменилась.';}
+      }else if(remote!==installed){reloadOnly=true;output.textContent='Новая версия доступна. Перезагрузите приложение.';}
+      else output.textContent='Установлена актуальная версия.';
+    }catch(e){output.textContent='Проверка не завершена: '+(e.message||'нет соединения')+'. Данные приложения сохранены.';}
+    finally{checking=false;sync();}
+  };
+  apply.onclick=()=>{
+    if(GF.busy()||draft){alert('Завершите сохранение или несохранённый кадр перед обновлением.');return;}
+    if(registration?.waiting){requested=true;output.textContent='Применение новой автономной версии…';registration.waiting.postMessage('GEO_ACTIVATE_UPDATE');return;}
+    if(reloadOnly){const url=new URL(location.href);url.searchParams.set('gf_reload',String(Date.now()));location.replace(url.href);}
+  };
+  sync();
 }
 GF.init();
 // Synchronize the visible version even when the browser has retained an older HTML shell.
-{const badge=document.querySelector('header .version');if(badge)badge.textContent='v0.10.3.1';}
+{const badge=document.querySelector('header .version');if(badge)badge.textContent='v'+GF.version;}
 setupTelegram();
 go('home',{recover:true});
 prepareOffline();
