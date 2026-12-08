@@ -34,6 +34,14 @@ function photoName(r) {
   return /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\./i.test(filename) ? '_'+filename : filename;
 }
 
+// The public name is independent of the internal ID and imported source name.
+function photoDisplayName(record) {
+  return record.exportName || photoName(record);
+}
+function photoPointLabel(record) {
+  const note = noteOf(record);
+  return (record.number != null ? 'Фото № '+record.number : 'Фото') + (note ? ' · '+note : '');
+}
 function originalFields(record) {
   const hasManualPosition = /manual|confirmed/.test(record.coordinateSource || '');
   const gps = hasManualPosition ? null : record.gps || null;
@@ -259,13 +267,14 @@ async function sharePhoto(photo) {
       if (screen==='gallery') renderGallery();
     }
     if (token!==exportRun || !dialog.open) return;
-    exportFile=new File([r.marked],r.exportName,{type:'image/jpeg'});
+    const name=photoDisplayName(r);
+    exportFile=new File([r.marked],name,{type:'image/jpeg'});
     exportURL=URL.createObjectURL(exportFile);
     $('photoExportImg').src=exportURL;
-    $('photoDownload').href=exportURL; $('photoDownload').download=r.exportName;
+    $('photoDownload').href=exportURL; $('photoDownload').download=name;
     $('photoDownload').hidden=false;
     $('photoShare').hidden=!navigator.canShare?.({files:[exportFile]});
-    $('photoExportStatus').textContent=r.exportName;
+    $('photoExportStatus').textContent=name;
   } catch (e) { if (token===exportRun) $('photoExportStatus').textContent=libraryError(e); }
 }
 $('photoExportDialog').addEventListener('close',closeExport);
@@ -341,7 +350,10 @@ function galleryCard(p) {
       button('Предпросмотр',()=>lightbox(p)),button('На карте',()=>{ pendingPhotoId=p.id; go('map'); }));
   }
   if (p.original) actions.append(button('Скачать оригинал',()=>exportBlob(p.original,p.originalName || 'original')));
-  card.append(header,img,desc,actions);
+  const name=document.createElement('p'); name.className='sub';
+  name.style.cssText='font-size:12px;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text';
+  name.textContent=photoDisplayName(p);
+  card.append(header,img,desc,name,actions);
   return card;
 }
 

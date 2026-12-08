@@ -116,7 +116,7 @@ async function showLinks() {
   if (scenes.status === 'fulfilled') $('previewTour').disabled = !scenes.value.length;
   if (photos.status === 'fulfilled') {
     previewPhotos = photos.value.sort((a,b) => String(b.time).localeCompare(String(a.time)));
-    $('previewPhotoSelect').replaceChildren(...previewPhotos.map(r => new Option(r.caption || r.originalName || formatTime(r.time),r.id)));
+    $('previewPhotoSelect').replaceChildren(...previewPhotos.map(r => new Option(photoDisplayName(r),r.id)));
     $('previewPhotoBtn').disabled = !previewPhotos.length;
     if (!previewPhotos.length) $('previewPhotoSelect').add(new Option('Нет снимков',''));
   }
@@ -126,10 +126,26 @@ function lightbox(record) {
   if (!record || record.projectId !== active) return;
   photoURL = URL.createObjectURL(record.marked || record.original);
   $('lightboxImage').src = photoURL;
-  $('lightboxTitle').textContent = record.caption || record.originalName || 'Снимок';
+  $('lightboxTitle').textContent = photoDisplayName(record);
+  $('copyPhotoNameStatus').hidden=true; $('copyPhotoNameStatus').textContent='';
   $('lightboxMeta').textContent = [record.notes,record.addressEnabled===false?'':record.address,...metaLines(record)].filter(Boolean).join(' · ');
   $('photoLightbox').showModal();
 }
+$('copyPhotoName').onclick=async()=>{
+  const dialog=$('photoLightbox'), title=$('lightboxTitle'), out=$('copyPhotoNameStatus');
+  const name=title.textContent; if(!dialog.open || !name)return;
+  // Clipboard API first; older iOS WebViews may reject it even on HTTPS.
+  let copied=false;
+  try { if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(name);copied=true;} } catch {}
+  if(!dialog.open || title.textContent!==name)return;
+  if(!copied){
+    const input=document.createElement('textarea');input.value=name;input.readOnly=true;
+    input.setAttribute('aria-label','Имя фотографии');input.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px';
+    dialog.append(input);try{input.focus({preventScroll:true});input.select();input.setSelectionRange(0,name.length);copied=!!document.execCommand?.('copy');}catch{}finally{input.remove();}
+  }
+  out.hidden=false;out.textContent=copied?'Имя скопировано.':'Не удалось скопировать автоматически. Выделите имя вверху и нажмите «Копировать».';
+  if(!copied){try{const range=document.createRange();range.selectNodeContents(title);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);}catch{}}
+};
 $('previewPhotoBtn').onclick = () => lightbox(previewPhotos.find(r => r.id === $('previewPhotoSelect').value));
 $('photoLightbox').onclose = () => { $('lightboxImage').removeAttribute('src'); URL.revokeObjectURL(photoURL); photoURL = ''; };
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => $(b.dataset.close).close(); });

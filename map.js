@@ -57,7 +57,8 @@ const mapUI=(()=>{
    $('mapDetailText').textContent='Выберите точку';$('mapSavePhoto').hidden=true;
    const box=document.createElement('div');box.id='clusterList';
    for(const p of items){
-     const x=button((p.kind==='panorama'?'360° · ':'Фото · ')+(p.caption||p.notes||p.originalName||'Точка'),()=>select(p));
+     const x=button(p.kind==='panorama'?'360° · '+(p.caption||p.originalName||'Панорама'):photoPointLabel(p),()=>select(p));
+     if(p.kind!=='panorama')x.title=photoDisplayName(p);
      x.classList.add('wide');box.append(x);
    }
    $('mapDetail').append(box);
@@ -139,7 +140,7 @@ const mapUI=(()=>{
      mapURL=URL.createObjectURL(p.marked||p.original);$('mapDetailImg').src=mapURL;$('mapDetailImg').hidden=false;
    }
    $('mapDetail').scrollTop=0;
-   $('mapDetailTitle').textContent=p.caption||p.notes||p.originalName||p.projectName||'Фототочка';
+   $('mapDetailTitle').textContent=isPano?(p.caption||p.originalName||'Панорама'):photoDisplayName(p);
    $('mapDetailText').textContent=isPano?'':Array.from(new Set([p.notes,p.addressEnabled===false?'':p.address,...metaLines(p)].filter(Boolean))).join(' · ');
    $('mapSavePhoto').hidden=isPano;$('mapSavePhoto').textContent=mapPreview?'Открыть снимок':'Сохранить на устройство';
    $('mapSavePhoto').onclick=()=>mapPreview?lightbox(p):sharePhoto(p);
@@ -265,7 +266,7 @@ const mapUI=(()=>{
    try{const r=await changeBoundary(p,null,index);if(epoch!==run)return;shapes=r.shapes;renderBoundaryHistory(r);boundaryStatus(r.name);fit();updateExport()}
    catch(e){$('mapStatus').textContent=e.message}
  };
- function list(){const root=$('mapPhotoList');root.replaceChildren();let n=0;for(const p of photos){const b=document.createElement('button');b.className='secondary wide map-photo-row';const title=document.createElement('strong');title.textContent=(p.kind==='panorama'?'360° · ':'Фото · ')+(p.caption||p.notes||`Снимок ${++n}`);const info=document.createElement('small');info.textContent=gpsOK(p)?`${p.gps.lat.toFixed(5)}, ${p.gps.lon.toFixed(5)}`:'Без координат';b.append(title,info);b.onclick=()=>select(p,true);root.append(b)}if(!photos.length)root.textContent='В проекте ещё нет сохранённых снимков.';$('mapStats').textContent=`${photos.filter(p=>p.kind!=='panorama').length} фото · ${photos.filter(p=>p.kind==='panorama').length} панорам · ${photos.filter(gpsOK).length} с координатами · ${photos.filter(p=>!gpsOK(p)).length} без координат`}
+ function list(){const root=$('mapPhotoList');root.replaceChildren();let n=0;for(const p of photos){const b=document.createElement('button');b.className='secondary wide map-photo-row';const title=document.createElement('strong');title.textContent=p.kind==='panorama'?'360° · '+(p.caption||p.originalName||`Панорама ${++n}`):photoPointLabel(p);if(p.kind!=='panorama')b.title=photoDisplayName(p);const info=document.createElement('small');info.textContent=gpsOK(p)?`${p.gps.lat.toFixed(5)}, ${p.gps.lon.toFixed(5)}`:'Без координат';b.append(title,info);b.onclick=()=>select(p,true);root.append(b)}if(!photos.length)root.textContent='В проекте ещё нет сохранённых снимков.';$('mapStats').textContent=`${photos.filter(p=>p.kind!=='panorama').length} фото · ${photos.filter(p=>p.kind==='panorama').length} панорам · ${photos.filter(gpsOK).length} с координатами · ${photos.filter(p=>!gpsOK(p)).length} без координат`}
  function boundaryStatus(name=''){ $('boundaryStatus').textContent=shapes.length?`${name} · ${shapes.length} геометрий · локально`:'Границы не загружены';$('clearBoundary').disabled=true }
  async function open(state=null){const token=++run;clearSelection();mapProject=active;loc=recentGPS&&Date.now()-recentGPS.timestamp<30000?{...recentGPS}:null;selectLayer(state?.base||'');$('exportPanel').hidden=true;
    $('moveStatus').textContent='';$('undoMove').disabled=!undoByProject.has(active);
