@@ -6,7 +6,9 @@ const mapUI=(()=>{
  const R=6378137, MAX_LAT=85.05112878, clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
  let center=[128,128],zoom=2,photos=[],shapes=[],mapURL='',selected=null,run=0,base=false,drawPending=false,dbp,positions=[],tileCache=new Map(),requestSeq=0,loc=null;
  let W=300,H=300,ratio=1,drag=null,gesture=null,pointers=new Map(),mapProject='';
- let viewSector=null, placing=false, changingPoint=false, ignoredClick=0, previewTourId=null;
+ let viewSector=null, placing=false, changingPoint=false, ignoredClick=0, previewTourId=null, mapTourName='';
+ const undoScope=()=>previewTourId?'tour:'+previewTourId:mapProject;
+ const inMapScope=p=>!!p&&p.projectId===mapProject&&(previewTourId?p.kind==='panorama':mapProject===active&&p.kind!=='panorama');
  const undoByProject=new Map();
  const workspace=$('mapWorkspace'), divider=$('mapDivider');
  const providers={
@@ -134,7 +136,7 @@ const mapUI=(()=>{
    if(!keepLayout)showSplit(false);
  }
  function select(p,pan=false,state=null){
-   if(p?.projectId!==active||mapProject!==active)return;
+   if(!inMapScope(p))return;
    if(previewTourId&&p.kind!=='panorama')return;
    if(previewTourId)state={...(state||{}),tourId:previewTourId};
    clearSelection(true);selected=p.id;showSplit(true);
@@ -148,7 +150,7 @@ const mapUI=(()=>{
    $('mapSavePhoto').hidden=isPano;$('mapSavePhoto').textContent=mapPreview?'Открыть снимок':'Сохранить на устройство';
    $('mapSavePhoto').onclick=()=>mapPreview?lightbox(p):sharePhoto(p);
    if(isPano){
-     $('mapSphere').hidden=false;tours.mapSelect(p,mapPreview);
+     $('mapSphere').hidden=false;tours.mapSelect(p,mapPreview,previewTourId);
      tours.mountMap($('mapSphere'),p.id,{readOnly:mapPreview,state,onNavigate:key=>selectById(key,true),onView:value=>{
        if(selected===p.id){viewSector=value;draw()}
      }});
@@ -192,8 +194,8 @@ const mapUI=(()=>{
  }
  function sameGps(a,b){return a?.lat===b?.lat && a?.lon===b?.lon}
  async function movePoint(p,gps,source,reversing=false){
-   if(changingPoint||mapPreview||p.projectId!==active)return;
-   const epoch=run;changingPoint=true;$('moveStatus').textContent='Сохранение…';
+   if(changingPoint||mapPreview||!inMapScope(p))return;
+   const epoch=run,undoKey=undoScope();changingPoint=true;$('moveStatus').textContent='Сохранение…';
    try{
      let result;
      if(p.kind==='panorama'){
@@ -204,21 +206,21 @@ const mapUI=(()=>{
          s.gps=gps;s.coordinateSource=source;
        });
      } else result=await updatePhotoGPS(p.id,p.projectId,gps,source,p.revision);
-     if(reversing)undoByProject.delete(p.projectId);
-     else undoByProject.set(p.projectId,{id:p.id,previous:p.gps,source:p.coordinateSource||p.gps?.source||'unassigned',after:result.gps,revision:result.revision});
+     if(reversing)undoByProject.delete(undoKey);
+     else undoByProject.set(undoKey,{id:p.id,previous:p.gps,source:p.coordinateSource||p.gps?.source||'unassigned',after:result.gps,revision:result.revision});
      if(epoch!==run)return;
      photos=photos.map(r=>r.id===p.id?result:r);list();updateExport();
      if(selected===p.id)select(result,false,tours.workspaceState());else draw();
      $('moveStatus').textContent=reversing?'Перемещение отменено.':'Положение сохранено.';
    }catch(e){if(epoch===run)$('moveStatus').textContent='Ошибка сохранения. '+e.message}
-   finally{changingPoint=false;$('undoMove').disabled=!undoByProject.has(active)}
+   finally{changingPoint=false;$('undoMove').disabled=!undoByProject.has(undoScope())}
  }
  $('mapPlace').onclick=()=>{
    setPlacement(!placing);
    $('moveStatus').textContent=placing?'Нажмите место съёмки на карте.':'';
  };
  $('undoMove').onclick=()=>{
-   const last=undoByProject.get(active),p=photos.find(r=>r.id===last?.id);
+   const last=undoByProject.get(undoScope()),p=photos.find(r=>r.id===last?.id);
    if(!p||!sameGps(last.after,p.gps)||last.revision!==p.revision){$('moveStatus').textContent='Точка изменилась. Отмена недоступна.';return}
    movePoint(p,last.previous,last.source,true);
  };
@@ -230,7 +232,7 @@ const mapUI=(()=>{
   $('pointLat').oninput=$('pointLon').oninput=()=>{origin=null};
   $('pointCenter').onclick=()=>{const [lon,lat]=lonlat(...center);$('pointLat').value=lat.toFixed(7);$('pointLon').value=lon.toFixed(7);origin=null;$('pointStatus').textContent='Позиция центра подставлена. Подтверди сохранение.'};
   $('pointOCR').onclick=async()=>{const key=p.id;$('pointOCR').disabled=true;$('pointStatus').textContent='Распознавание…';try{const candidate=await localOCR(p.original||p.marked);if(selected!==key)return;if(!candidate)throw Error('Координаты не распознаны. Введи вручную.');$('pointLat').value=candidate.lat;$('pointLon').value=candidate.lon;origin='ocr';$('pointStatus').textContent='Сверь распознанные координаты с фото и подтверди.'}catch(e){if(selected===key)$('pointStatus').textContent=e.message}finally{$('pointOCR').disabled=false}};
-  async function commit(remove=false){if(selected!==p.id||active!==p.projectId)return;let gps=null,src='unassigned';if(!remove){const pair=parsePair($('pointLat').value,$('pointLon').value);if(!pair){$('pointStatus').textContent='Введи широту от −90 до 90 и долготу от −180 до 180.';return}src=origin==='filename'?'filename_confirmed':origin==='ocr'?'ocr_confirmed':'manual';gps={...pair,accuracy:null,altitude:null,source:src};if(gpsOK(p)&&pair.lat===p.gps.lat&&pair.lon===p.gps.lon){$('pointStatus').textContent='Координаты не изменились.';return}}
+  async function commit(remove=false){if(selected!==p.id||!inMapScope(p))return;let gps=null,src='unassigned';if(!remove){const pair=parsePair($('pointLat').value,$('pointLon').value);if(!pair){$('pointStatus').textContent='Введи широту от −90 до 90 и долготу от −180 до 180.';return}src=origin==='filename'?'filename_confirmed':origin==='ocr'?'ocr_confirmed':'manual';gps={...pair,accuracy:null,altitude:null,source:src};if(gpsOK(p)&&pair.lat===p.gps.lat&&pair.lon===p.gps.lon){$('pointStatus').textContent='Координаты не изменились.';return}}
    $('pointSave').disabled=true;$('pointClear').disabled=true;
    try{await movePoint(p,gps,src)}finally{$('pointSave').disabled=false;$('pointClear').disabled=false}}
   $('pointSave').onclick=()=>commit();$('pointClear').onclick=()=>{if(confirm('Удалить координаты из карты? Сам снимок останется.'))commit(true)};
@@ -265,22 +267,46 @@ const mapUI=(()=>{
  }
  $('restoreBoundary').onclick=async()=>{
    const p=active,epoch=run,index=$('boundaryVersions').selectedIndex;
-   if(index<0||!p||mapPreview)return;
+   if(index<0||!p||mapPreview||previewTourId)return;
    try{const r=await changeBoundary(p,null,index);if(epoch!==run)return;shapes=r.shapes;renderBoundaryHistory(r);boundaryStatus(r.name);fit();updateExport()}
    catch(e){$('mapStatus').textContent=e.message}
  };
- function list(){const root=$('mapPhotoList');root.replaceChildren();let n=0;for(const p of photos){const b=document.createElement('button');b.className='secondary wide map-photo-row';const title=document.createElement('strong');title.textContent=p.kind==='panorama'?'360° · '+(p.caption||p.originalName||`Панорама ${++n}`):photoPointLabel(p);if(p.kind!=='panorama')b.title=photoDisplayName(p);const info=document.createElement('small');info.textContent=gpsOK(p)?`${p.gps.lat.toFixed(5)}, ${p.gps.lon.toFixed(5)}`:'Без координат';b.append(title,info);b.onclick=()=>select(p,true);root.append(b)}if(!photos.length)root.textContent='В проекте ещё нет сохранённых снимков.';$('mapStats').textContent=`${photos.filter(p=>p.kind!=='panorama').length} фото · ${photos.filter(p=>p.kind==='panorama').length} панорам · ${photos.filter(gpsOK).length} с координатами · ${photos.filter(p=>!gpsOK(p)).length} без координат`}
+ function list(){const root=$('mapPhotoList');root.replaceChildren();let n=0;for(const p of photos){const b=document.createElement('button');b.className='secondary wide map-photo-row';const title=document.createElement('strong');title.textContent=p.kind==='panorama'?'360° · '+(p.caption||p.originalName||`Панорама ${++n}`):photoPointLabel(p);if(p.kind!=='panorama')b.title=photoDisplayName(p);const info=document.createElement('small');info.textContent=gpsOK(p)?`${p.gps.lat.toFixed(5)}, ${p.gps.lon.toFixed(5)}`:'Без координат';b.append(title,info);b.onclick=()=>select(p,true);root.append(b)}if(!photos.length)root.textContent=previewTourId?'В этом фототуре ещё нет панорам.':'В проекте ещё нет сохранённых снимков.';$('mapStats').textContent=`${photos.filter(p=>p.kind!=='panorama').length} фото · ${photos.filter(p=>p.kind==='panorama').length} панорам · ${photos.filter(gpsOK).length} с координатами · ${photos.filter(p=>!gpsOK(p)).length} без координат`}
  function boundaryStatus(name=''){ $('boundaryStatus').textContent=shapes.length?`${name} · ${shapes.length} геометрий · локально`:'Границы не загружены';$('clearBoundary').disabled=true }
- async function open(state=null,requestedTour=null){const token=++run,pid=active;clearSelection();mapProject=pid;previewTourId=mapPreview?(requestedTour||state?.previewTourId||null):null;loc=recentGPS&&Date.now()-recentGPS.timestamp<30000?{...recentGPS}:null;selectLayer(state?.base||'');$('exportPanel').hidden=true;
-   $('moveStatus').textContent='';$('undoMove').disabled=!undoByProject.has(active);
-   if(state?.layers) for(const [key,on] of Object.entries(state.layers))$(key).checked=on;
-   setSplit(state?.percent||50);$('mapSettings').open=!!state?.settings;$('mapName').textContent=project()?.name||'Нет проекта';$('mapStatus').textContent='Загрузка локальных данных…';photos=[];shapes=[];list();boundaryStatus();renderBoundaryHistory(null);$('boundaryInput').disabled=!active;$('exportGeoJSON').disabled=true;$('exportKML').disabled=true;resize();if(!active){$('mapStatus').textContent='Сначала создай проект.';fit();return}let errors=[];const tourKey=previewTourId;const [p,b,t,rt]=await Promise.allSettled([tourKey?Promise.resolve([]):getPhotos(pid),boundaryRead(pid),tourStore.list(pid),tourKey?tourStore.routes(pid):Promise.resolve([])]);if(token!==run||screen!=='map'||pid!==active)return;if(p.status==='fulfilled')photos=p.value.filter(x=>x.projectId===pid).map(normalizePhoto).sort((a,b)=>String(b.time).localeCompare(String(a.time)));else errors.push('Не удалось прочитать снимки');if(t.status==='fulfilled'){let rows=t.value.filter(x=>x.projectId===pid);if(tourKey){const selectedTour=rt.status==='fulfilled'&&rt.value.find(x=>x.id===tourKey&&x.projectId===pid);if(!selectedTour){rows=[];errors.push('Выбранный тур недоступен.');}else{const allowed=new Set(selectedTour.members.filter(k=>Object.hasOwn(selectedTour.nodes,k)));rows=rows.filter(x=>allowed.has(x.id));}}photos.push(...rows.map(normalizePhoto));}else errors.push('Не удалось прочитать панорамы');if(b.status==='fulfilled'&&b.value){shapes=b.value.shapes||[];boundaryStatus(b.value.name);renderBoundaryHistory(b.value)}else if(b.status==='rejected')errors.push('Не удалось прочитать границы');list();resize();fit();if(!allCoords().length&&loc){setCenter(...projectXY(loc.lon,loc.lat));zoom=17;draw()}$('mapStatus').textContent=errors.join('. ')||'Выберите точку на карте или в списке. Точку можно перетащить в новое место.';updateExport();const request=pendingPhotoId;pendingPhotoId=null;
+ async function open(state=null,requestedTour=null){
+   const token=++run,pid=active;clearSelection();previewTourId=requestedTour||state?.previewTourId||null;const tourKey=previewTourId;mapProject=tourKey?'':pid;mapTourName='';
+   loc=recentGPS&&Date.now()-recentGPS.timestamp<30000?{...recentGPS}:null;selectLayer(state?.base||'');$('exportPanel').hidden=true;
+   $('moveStatus').textContent='';$('undoMove').disabled=!undoByProject.has(undoScope());
+   if(state?.layers)for(const [key,on] of Object.entries(state.layers))$(key).checked=on;
+   // Tour maps never display project photos or boundaries. Keep the ordinary map unchanged.
+   setSplit(state?.percent||50);$('mapSettings').open=!!state?.settings;
+   $('mapName').textContent=tourKey?'Фототур':project()?.name||'Нет проекта';$('mapStatus').textContent='Загрузка локальных данных…';
+   photos=[];shapes=[];list();boundaryStatus();renderBoundaryHistory(null);$('boundaryInput').disabled=!!tourKey||!pid;$('exportGeoJSON').disabled=true;$('exportKML').disabled=true;resize();
+   if(!tourKey&&!pid){$('mapStatus').textContent='Сначала создай проект.';fit();return;}
+   const still=()=>token===run&&screen==='map'&&previewTourId===tourKey&&(tourKey||pid===active);
+   let errors=[];
+   if(tourKey){
+     try{
+       const selectedTour=await tourStore.routeById(tourKey);if(!still())return;
+       if(!selectedTour)throw Error('Выбранный фототур недоступен.');
+       const rows=await tourStore.list(selectedTour.projectId);if(!still())return;
+       mapProject=selectedTour.projectId;mapTourName=selectedTour.name;$('mapName').textContent=mapTourName;
+       const allowed=new Set((selectedTour.members||[]).filter(k=>Object.hasOwn(selectedTour.nodes||{},k)));
+       photos=rows.filter(x=>x.projectId===mapProject&&allowed.has(x.id)).map(normalizePhoto);
+     }catch(e){if(!still())return;errors.push(e.message);}
+   }else{
+     const [p,b]=await Promise.allSettled([getPhotos(pid),boundaryRead(pid)]);if(!still())return;
+     if(p.status==='fulfilled')photos=p.value.filter(x=>x.projectId===pid).map(normalizePhoto).sort((a,b)=>String(b.time).localeCompare(String(a.time)));else errors.push('Не удалось прочитать снимки');
+     if(b.status==='fulfilled'&&b.value){shapes=b.value.shapes||[];boundaryStatus(b.value.name);renderBoundaryHistory(b.value);}else if(b.status==='rejected')errors.push('Не удалось прочитать границы');
+   }
+   list();resize();fit();if(!allCoords().length&&loc){setCenter(...projectXY(loc.lon,loc.lat));zoom=17;draw()}
+   $('mapStatus').textContent=errors.join('. ')||'Выберите точку на карте или в списке. Точку можно перетащить в новое место.';updateExport();const request=pendingPhotoId;pendingPhotoId=null;
    if(state?.center){setCenter(...state.center);zoom=state.zoom}
    const target=photos.find(r=>r.id===(request||state?.selected));
    if(target)select(target,!state?.center,state?.viewer);
    if(state?.focus && (target||state.focus==='map'))focusPane(state.focus);
    if(state?.detailScroll)$('mapDetail').scrollTop=state.detailScroll;draw();}
- function close(){focusPane();tours.resetMapLink();previewTourId=null;run++;requestSeq++;clearSelection();$('mapMarkers').replaceChildren();$('mapPhotoList').replaceChildren();$('exportPanel').hidden=true;$('exportText').value='';pendingExport=null;base=false;for(const image of tileCache.values()){image.onload=image.onerror=null;}tileCache.clear();photos=[];shapes=[];positions=[];pointers.clear();drag=null;gesture=null;$('dragGhost')?.remove();for(const key of ['mapSavePhoto','pointOCR','pointSave','pointClear','pointCenter','mapConnectScene'])$(key).onclick=null;}
+ function close(){focusPane();tours.resetMapLink();previewTourId=null;mapTourName='';run++;requestSeq++;clearSelection();$('mapMarkers').replaceChildren();$('mapPhotoList').replaceChildren();$('exportPanel').hidden=true;$('exportText').value='';pendingExport=null;base=false;for(const image of tileCache.values()){image.onload=image.onerror=null;}tileCache.clear();photos=[];shapes=[];positions=[];pointers.clear();drag=null;gesture=null;$('dragGhost')?.remove();for(const key of ['mapSavePhoto','pointOCR','pointSave','pointClear','pointCenter','mapConnectScene'])$(key).onclick=null;}
  function back(){if(workspace.dataset.focus){focusPane();return true}if(placing){setPlacement(false);return true}if($('pointEditor').open){$('pointEditor').open=false;return true}if($('mapSettings').open){$('mapSettings').open=false;return true}if(selected||!$('mapDetail').hidden){clearSelection();draw();return true}return false;}
  function updateExport(){const noData=!photos.some(gpsOK)&&!shapes.length;$('exportGeoJSON').disabled=noData;$('exportKML').disabled=noData}
  function elements(n,name){return Array.from(n.getElementsByTagNameNS('*',name))}
@@ -290,9 +316,9 @@ const mapUI=(()=>{
  // Проверяем размер записей ZIP до распаковки: обычный KMZ, без ZIP64/многотомных архивов.
  function checkZip(buf){const v=new DataView(buf);let end=-1;for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-65557);i--)if(v.getUint32(i,true)===0x06054b50&&i+22+v.getUint16(i+20,true)===buf.byteLength){end=i;break}if(end<0||v.getUint16(end+4,true)||v.getUint16(end+6,true))throw Error('Некорректный KMZ');const count=v.getUint16(end+10,true);let offset=v.getUint32(end+16,true),total=0;if(count>500||count===65535)throw Error('Слишком большой архив');for(let i=0;i<count;i++){if(offset+46>end||v.getUint32(offset,true)!==0x02014b50)throw Error('Некорректный каталог KMZ');const size=v.getUint32(offset+24,true);total+=size;if(size>20000000||total>50000000)throw Error('Слишком большой распакованный архив');offset+=46+v.getUint16(offset+28,true)+v.getUint16(offset+30,true)+v.getUint16(offset+32,true)}}
  async function readBoundary(file){if(file.size>20000000)throw Error('Максимальный размер файла — 20 МБ');let text;if(/\.kmz$/i.test(file.name)){const buf=await file.arrayBuffer();checkZip(buf);const zip=await JSZip.loadAsync(buf);const files=Object.values(zip.files).filter(f=>!f.dir&&/\.kml$/i.test(f.name));const entry=files.find(f=>f.name.toLowerCase()==='doc.kml')||files[0];if(!entry)throw Error('В KMZ нет файла KML');const bytes=await entry.async('uint8array');if(bytes.length>8000000)throw Error('KML слишком большой');text=new TextDecoder('utf-8').decode(bytes)}else{if(!/\.kml$/i.test(file.name))throw Error('Выбери KML или KMZ');if(file.size>8000000)throw Error('KML слишком большой');text=await file.text()}return parseKML(text)}
- $('boundaryInput').onchange=async e=>{const f=e.target.files[0],p=active,token=run;e.target.value='';if(!f||!p)return;if(shapes.length&&!confirm('Загрузить новые границы? Текущая версия останется в истории проекта.'))return;$('boundaryInput').disabled=true;$('mapStatus').textContent='Импорт границ…';try{const next=await readBoundary(f);if(run!==token||active!==p)return;const saved=await changeBoundary(p,{name:f.name,shapes:next});if(run!==token||active!==p)return;renderBoundaryHistory(saved);shapes=next;boundaryStatus(f.name);$('showBounds').checked=true;fit();updateExport();$('mapStatus').textContent='Границы сохранены локально. Исходный KML/KMZ не отправлен на сервер.'}catch(e){if(run===token)$('mapStatus').textContent='Ошибка импорта: '+e.message}finally{if(run===token)$('boundaryInput').disabled=false}};
+ $('boundaryInput').onchange=async e=>{const f=e.target.files[0],p=active,token=run;e.target.value='';if(!f||!p||previewTourId)return;if(shapes.length&&!confirm('Загрузить новые границы? Текущая версия останется в истории проекта.'))return;$('boundaryInput').disabled=true;$('mapStatus').textContent='Импорт границ…';try{const next=await readBoundary(f);if(run!==token||active!==p)return;const saved=await changeBoundary(p,{name:f.name,shapes:next});if(run!==token||active!==p)return;renderBoundaryHistory(saved);shapes=next;boundaryStatus(f.name);$('showBounds').checked=true;fit();updateExport();$('mapStatus').textContent='Границы сохранены локально. Исходный KML/KMZ не отправлен на сервер.'}catch(e){if(run===token)$('mapStatus').textContent='Ошибка импорта: '+e.message}finally{if(run===token)$('boundaryInput').disabled=false}};
  function features(){return [...shapes.map(f=>({type:'Feature',geometry:{type:f.type,coordinates:f.coords},properties:{name:f.name,kind:'boundary'}})),...photos.filter(gpsOK).map(p=>({type:'Feature',geometry:{type:'Point',coordinates:[p.gps.lon,p.gps.lat]},properties:{kind:p.kind||'photo',id:p.id,name:p.caption||p.projectName||'Фототочка',project:p.projectName,time:p.timeSource==='imported_unknown'?null:p.time,timeSource:p.timeSource||null,originalName:p.originalName||'',coordinateSource:p.coordinateSource||(p.source==='camera'?'camera_snapshot':'before_picker_unverified'),accuracy_m:p.gps.accuracy??null,heading_deg:p.heading?.value??null,heading_kind:p.heading?.kind??null,notes:p.notes||'',address:p.address||''}}))]}
- function filename(ext){return `GEO_${(project()?.name||'project').replace(/[^\p{L}\p{N}_.-]+/gu,'_').slice(0,65)}.${ext}`}
+ function filename(ext){return `GEO_${(mapTourName||project()?.name||'project').replace(/[^\p{L}\p{N}_.-]+/gu,'_').slice(0,65)}.${ext}`}
  let pendingExport=null;
 function prepareExport(text,name,type){const blob=new Blob([text],{type});pendingExport={blob,name,text};$('exportPanel').hidden=false;$('exportText').value=text;$('exportStatus').textContent=`${name} · ${features().length} объектов. Можно сохранить в «Файлы» или скопировать текст.`;try{const file=new File([blob],name,{type});if(navigator.canShare?.({files:[file]})){navigator.share({files:[file]}).catch(e=>{if(e.name!=='AbortError')$('exportStatus').textContent='Системное меню недоступно. Нажми «Скачать файл» или скопируй текст.'});return}}catch(e){}exportBlob(blob,name)}
 $('exportDownload').onclick=()=>{if(pendingExport)exportBlob(pendingExport.blob,pendingExport.name)};

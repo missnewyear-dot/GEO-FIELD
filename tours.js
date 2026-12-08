@@ -4,41 +4,40 @@ const tours = (() => {
   let records = [], routes = [], route, current, viewer, releaseViewer;
   let revision = 0, libraryRun = 0, ready = false, busy = false, lastProject, mapSource;
   let panel, preview = false, returnTo = 'panorama', raf = 0, placement;
-  const preferred = new Map(), editor = $('sceneEditor'), scene = $('scene');
+  let preferredTour = null;
+  const owner=()=>route?.projectId||'';
+  const editor = $('sceneEditor'), scene = $('scene');
   const status = text => { $('sceneStatus').textContent = text; };
   const errorText = e => e.name === 'QuotaExceededError' ? 'На устройстве недостаточно места.' : e.message;
   const ordered = rows => rows.slice().sort((a,b) => a.time.localeCompare(b.time) || a.importOrder - b.importOrder || a.id.localeCompare(b.id));
   const angles = () => ({yaw:signedYaw(viewer.getYaw()),pitch:viewer.getPitch()});
   const position = () => ready && viewer ? {...angles(),hfov:viewer.getHfov()} : null;
-  const isScene = () => current?.projectId === active && (panel ? screen === 'map' : screen === 'scene');
+  const isScene = () => current?.projectId === owner() && (panel ? screen === 'map' : screen === 'scene');
   window.addEventListener('tour-upgrade-blocked', () => {
     const message = 'Для обновления хранилища туров закройте другие вкладки GEO FIELD.';
     $('panoImportStatus').textContent = message; status(message);
   });
-  const choiceKey = pid => 'geo-field:selected-tour:' + pid;
-  function choose(pid,key) {
-    if(!pid||!key)return;
-    preferred.set(pid,key);
-    try { localStorage.setItem(choiceKey(pid),key); } catch {}
+  const choiceKey='geo-field:selected-tour:global';
+  function choose(pid,key){
+    if(!key)return;preferredTour=key;
+    try{localStorage.setItem(choiceKey,key)}catch{}
   }
-  function selected(pid,rows,key) {
-    rows=rows.filter(t=>t.projectId===pid);
-    if(!pid)return;
-    let choice = key || preferred.get(pid);
-    if (!choice) try { choice = localStorage.getItem(choiceKey(pid)); } catch {}
-    return rows.find(t => t.id === choice) || rows.find(t => t.id === tourStore.defaultId(pid)) || rows[0];
+  function selected(pid,rows,key){
+    let choice=key||preferredTour;
+    if(!choice)try{choice=localStorage.getItem(choiceKey)||localStorage.getItem('geo-field:selected-tour:'+active)}catch{}
+    return rows.find(t=>t.id===choice)||rows[0];
   }
-  // Do not display cross-project or missing references from a legacy route.
-  // Keep the original stored route untouched until the user explicitly edits it.
   function scopeRoutes(pid,rows,scenes){
     const ids=new Set(scenes.filter(s=>s.projectId===pid).map(s=>s.id));
     return rows.filter(t=>t.projectId===pid).map(t=>{
       const members=[...new Set((t.members||[]).filter(key=>ids.has(key)&&Object.hasOwn(t.nodes||{},key)))];
       const valid=new Set(members),nodes=Object.create(null);
       for(const key of members){const node=t.nodes[key];nodes[key]={...node,links:(node.links||[]).filter(l=>valid.has(l.to)),info:node.info||[]};}
-      return {...t,members,nodes,start:valid.has(t.start)?t.start:(members[0]||null)};
+      const detached=[...new Set((Array.isArray(t.detached)?t.detached:[]).filter(k=>ids.has(k)&&!valid.has(k)))];
+      return {...t,members,nodes,detached,start:valid.has(t.start)?t.start:(members[0]||null)};
     });
   }
+  function scopeRecords(t,scenes){const keys=new Set([...t.members,...(t.detached||[])]);return scenes.filter(s=>s.projectId===t.projectId&&keys.has(s.id));}
   function row(title, detail, actions) {
     const d = document.createElement('div'), label = document.createElement('span'), small = document.createElement('small');
     d.className = 'entry'; label.textContent = title; small.textContent = detail;
@@ -71,18 +70,18 @@ const tours = (() => {
     el.replaceChildren(...rows.map(r => new Option(r.name || r.caption,r.id)));
     el.value = key || '';
   }
-  function nodeFor(key) { return route?.projectId===active?route.nodes[key]:undefined; }
+  function nodeFor(key) { return route?.projectId===owner()?route.nodes[key]:undefined; }
   function ensureNode(t,key) {
     if (!t.nodes[key]) throw Error('Включите панораму в этот тур.');
     return t.nodes[key];
   }
   function navigation(key,readOnly=false,tourId=null) {
-    if(!active)return;
-    if (window.openTourWorkspace) return window.openTourWorkspace(key,{readOnly,tourId});
+    if(!route||!nodeFor(key))return;
+    if (window.openTourWorkspace) return window.openTourWorkspace(key,{readOnly,tourId:tourId||route.id});
     return openScene(key,readOnly,screen === 'map' ? 'map' : 'panorama');
   }
   function follow(key) {
-    if(!current||current.projectId!==active||!records.some(r=>r.id===key&&r.projectId===active)||!nodeFor(key))return;
+    if(!current||current.projectId!==owner()||!records.some(r=>r.id===key&&r.projectId===owner())||!nodeFor(key))return;
     if (panel) panel.onNavigate(key);
     else openScene(key,preview,returnTo);
   }
@@ -90,36 +89,36 @@ const tours = (() => {
   const checkedPanos = new Set(), panoRows = new Map(), filters = new Map();
   let libraryReady = false, selectionScope = '';
   const bulk = element('div','tour-bulk');
-  bulk.innerHTML = '<div class="tour-filter-row"><label for="panoFilter">Панорамы проекта</label><select id="panoFilter"><option value="all">Все панорамы</option><option value="inside">В выбранном туре</option><option value="outside">Не в выбранном туре</option></select></div><div class="tour-select-row"><label><input id="panoSelectAll" type="checkbox"> Выбрать все показанные</label><strong id="panoSelectedCount" aria-live="polite"></strong></div><div class="tour-bulk-actions"><button type="button" class="secondary" id="panoInclude">Включить выбранные</button><button type="button" class="secondary" id="panoExclude">Исключить выбранные</button></div><p class="sub" id="panoScopeCount" aria-live="polite"></p>';
+  bulk.innerHTML = '<div class="tour-filter-row"><label for="panoFilter">Панорамы выбранного тура</label><select id="panoFilter"><option value="inside">В туре</option><option value="outside">Исключённые из этого тура</option><option value="all">Все панорамы этого тура</option></select></div><div class="tour-select-row"><label><input id="panoSelectAll" type="checkbox"> Выбрать все показанные</label><strong id="panoSelectedCount" aria-live="polite"></strong></div><div class="tour-bulk-actions"><button type="button" class="secondary" id="panoInclude">Включить выбранные</button><button type="button" class="secondary" id="panoExclude">Исключить выбранные</button></div><p class="sub" id="panoScopeCount" aria-live="polite"></p>';
   $('panoList').before(bulk);
   const emptyList = element('p','sub');
   const contextKey = (pid,rid) => JSON.stringify([pid,rid]);
-  const inLibrary = () => libraryReady && screen==='panorama' && route?.projectId===active && selectionScope===contextKey(active,route.id);
-  const shown = () => records.filter(s => s.projectId===active && ($('panoFilter').value==='all' || ($('panoFilter').value==='inside')===!!nodeFor(s.id)));
+  const inLibrary = () => libraryReady && screen==='panorama' && !!route && selectionScope===contextKey(owner(),route.id);
+  const shown = () => records.filter(s => s.projectId===owner() && ($('panoFilter').value==='all' || ($('panoFilter').value==='inside')===!!nodeFor(s.id)));
   function syncBulk(){
     const valid=inLibrary(), visible=valid?shown():[], ids=new Set(visible.map(s=>s.id));
     for(const key of checkedPanos)if(!ids.has(key))checkedPanos.delete(key);
     const picked=visible.filter(s=>checkedPanos.has(s.id));
-    const canEdit=valid&&!busy;
+    const canEdit=valid&&!busy,canCreate=libraryReady&&screen==='panorama'&&!busy;
     $('panoSelectAll').checked=!!visible.length&&picked.length===visible.length;
     $('panoSelectAll').indeterminate=picked.length>0&&picked.length<visible.length;
     $('panoSelectAll').disabled=!canEdit||!visible.length;
     $('panoFilter').disabled=!canEdit;
     $('panoInclude').disabled=!canEdit||!picked.some(s=>!nodeFor(s.id));
     $('panoExclude').disabled=!canEdit||!picked.some(s=>nodeFor(s.id));
-    $('tourChoice').disabled=!canEdit;
+    $('tourChoice').disabled=!canCreate||!routes.length;
     $('tourPreview').disabled=!canEdit||!route?.start;
-    $('panoFiles').disabled=busy;
-    const submit=$('createTourForm').querySelector('button');submit.disabled=!canEdit;
-    $('newTourName').disabled=!canEdit;
+    $('panoFiles').disabled=!canEdit;
+    const submit=$('createTourForm').querySelector('button');submit.disabled=!canCreate;
+    $('newTourName').disabled=!canCreate;
     $('panoSelectedCount').textContent='Выбрано: '+picked.length;
-    $('panoScopeCount').textContent=valid?'В туре: '+records.filter(s=>nodeFor(s.id)).length+' · В проекте: '+records.length+' · Показано: '+visible.length:'';
-    for(const [key,ui] of panoRows){ui.check.checked=checkedPanos.has(key);ui.check.disabled=!canEdit;ui.open.disabled=!canEdit;ui.member.disabled=!canEdit;}
+    $('panoScopeCount').textContent=valid?'В туре: '+route.members.length+' · Исключено: '+(route.detached||[]).length+' · Показано: '+visible.length:'';
+    for(const [key,ui] of panoRows){ui.check.checked=checkedPanos.has(key);ui.check.disabled=!canEdit;ui.open.disabled=!canEdit||!nodeFor(key);ui.member.disabled=!canEdit;}
   }
   function resetLibraryRows(){
     libraryReady=false; selectionScope=''; checkedPanos.clear(); panoRows.clear();
     $('panoList').replaceChildren(); $('tourChoice').replaceChildren(); $('tourTools').hidden=true;
-    $('suggestions').replaceChildren(); $('panoFilter').value='all'; syncBulk();
+    $('suggestions').replaceChildren(); $('panoFilter').value='inside'; syncBulk();
   }
   function captureListAnchor(){
     const y=window.scrollY, viewport=window.innerHeight;
@@ -135,7 +134,7 @@ const tours = (() => {
     const check=document.createElement('input');check.type='checkbox';check.className='pano-check';
     const checkLabel=element('label','pano-select');checkLabel.append(check);
     const open=button('Открыть',()=>{if(inLibrary()&&!busy)navigation(s.id);});
-    const member=button('',()=>{const item=records.find(r=>r.id===s.id&&r.projectId===active);if(item&&inLibrary()&&!busy)changeMembership(item,!nodeFor(item.id));});
+    const member=button('',()=>{const item=records.find(r=>r.id===s.id&&r.projectId===owner());if(item&&inLibrary()&&!busy)changeMembership(item,!nodeFor(item.id));});
     const d=row('', '', [open,member]);d.classList.add('pano-library-row');d.dataset.panoKey=s.id;
     const title=d.querySelector('span'), small=title.querySelector('small'), name=document.createTextNode('');title.replaceChildren(name,small);d.prepend(checkLabel);
     check.onchange=()=>{if(!inLibrary()||busy)return;if(check.checked)checkedPanos.add(s.id);else checkedPanos.delete(s.id);syncBulk();};
@@ -150,37 +149,37 @@ const tours = (() => {
     for(const s of visible){
       let ui=panoRows.get(s.id);if(!ui){ui=makePanoRow(s);panoRows.set(s.id,ui);}
       const member=!!nodeFor(s.id);ui.name.nodeValue=s.caption||'Панорама';ui.check.setAttribute('aria-label','Выбрать '+(s.caption||'панораму'));
-      ui.small.textContent=[member?(s.id===route.start?'Старт тура':'В этом туре'):'В архиве проекта',s.gps?'на карте':'без координат'].join(' · ');
+      ui.small.textContent=[member?(s.id===route.start?'Старт тура':'В этом туре'):'Исключена из этого тура',s.gps?'на карте':'без координат'].join(' · ');
       ui.member.textContent=member?'Исключить из тура':'Включить в тур';
       if(ui.row!==cursor)root.insertBefore(ui.row,cursor);cursor=ui.row.nextElementSibling;
     }
-    if(!visible.length){emptyList.textContent=records.length?'В этом фильтре нет панорам.':'В проекте ещё нет панорам.';root.append(emptyList);}
+    if(!visible.length){emptyList.textContent=records.length?'В этом фильтре нет панорам.':'Этот тур пока пуст. Загрузите панорамы.';root.append(emptyList);}
     $('tourTools').hidden=!route.members.length;
     syncBulk();restoreListAnchor(saved);
   }
   async function runMembership(keys,include){
     if(!inLibrary()||busy)return;
-    const pid=active, rid=route.id, scopeKey=selectionScope, names=route.name;
+    const pid=owner(), rid=route.id, scopeKey=selectionScope, names=route.name;
     const validKeys=[...new Set(keys)].filter(key=>records.some(s=>s.id===key&&s.projectId===pid)&&!!nodeFor(key)!==include);
     if(!validKeys.length)return;
-    if(!include&&!confirm('Исключить из тура «'+names+'» выбранные панорамы ('+validKeys.length+') и их переходы? Оригиналы останутся в проекте.'))return;
+    if(!include&&!confirm('Исключить из тура «'+names+'» выбранные панорамы ('+validKeys.length+') и их переходы? Оригиналы останутся в списке исключённых панорам этого тура.'))return;
     busy=true;syncBulk();
     try{
       const updated=await tourStore.membershipBatch(pid,rid,validKeys,include);
-      if(active!==pid||screen!=='panorama'||selectionScope!==scopeKey||route?.id!==rid)return;
+      if(owner()!==pid||screen!=='panorama'||selectionScope!==scopeKey||route?.id!==rid)return;
       const anchor=captureListAnchor();
       route=scopeRoutes(pid,[updated],records)[0];routes=routes.map(t=>t.id===rid?route:t);
       for(const key of validKeys)checkedPanos.delete(key);
       $('panoImportStatus').textContent=(include?'Включено в тур: ':'Исключено из тура: ')+validKeys.length;
       renderLibraryRows(false);suggestions();restoreListAnchor(anchor);
-    }catch(e){if(active===pid&&screen==='panorama')$('panoImportStatus').textContent=errorText(e);}
-    finally{busy=false;if(screen==='panorama'&&active===pid){if(libraryReady&&selectionScope===scopeKey)syncBulk();else await library();}}
+    }catch(e){if(owner()===pid&&screen==='panorama')$('panoImportStatus').textContent=errorText(e);}
+    finally{busy=false;if(screen==='panorama'&&owner()===pid){if(libraryReady&&selectionScope===scopeKey)syncBulk();else await library();}}
   }
   async function changeMembership(s,include,inScene=false){
-    if(!s||s.projectId!==active||route?.projectId!==active||(inScene&&preview))return;
+    if(!s||s.projectId!==owner()||route?.projectId!==owner()||(inScene&&preview))return;
     if(!inScene)return runMembership([s.id],include);
-    if(!include&&!confirm('Исключить панораму из этого тура? Оригинал останется в проекте.'))return;
-    const pid=active,rid=route.id,key=s.id;
+    if(!include&&!confirm('Исключить панораму из этого тура? Оригинал останется в списке исключённых панорам этого тура.'))return;
+    const pid=owner(),rid=route.id,key=s.id;
     return update(()=>tourStore.membershipBatch(pid,rid,[key],include),'Состав тура сохранён.');
   }
   $('panoFilter').onchange=()=>{if(!inLibrary()||busy)return;filters.set(selectionScope,$('panoFilter').value);checkedPanos.clear();renderLibraryRows();};
@@ -188,31 +187,40 @@ const tours = (() => {
   $('panoInclude').onclick=()=>runMembership([...checkedPanos],true);
   $('panoExclude').onclick=()=>runMembership([...checkedPanos],false);
   async function library(){
-    const token=++libraryRun,pid=active;
-    if(lastProject!==pid){resetLibraryRows();$('panoResults').replaceChildren();$('panoImportStatus').textContent='';lastProject=pid;}
-    $('tourProject').textContent=project()?.name||'Выберите проект';
+    const token=++libraryRun;
+    $('tourProject').textContent='Самостоятельные фототуры · не зависят от рабочего проекта';
     libraryReady=false;syncBulk();
-    if(!pid||!project())return;
     try{
-      const [scenes,available]=await Promise.all([tourStore.list(pid),tourStore.routes(pid)]);
-      if(token!==libraryRun||screen!=='panorama'||active!==pid)return;
-      records=ordered(scenes.filter(s=>s.projectId===pid));routes=scopeRoutes(pid,available,records);route=selected(pid,routes);
-      if(!route)throw Error('Не удалось открыть список туров проекта.');
-      const key=contextKey(pid,route.id);
-      if(selectionScope!==key){checkedPanos.clear();selectionScope=key;$('panoFilter').value=filters.get(key)||'all';}
+      const available=await tourStore.allRoutes();
+      if(token!==libraryRun||screen!=='panorama')return;
+      const chosen=selected(null,available);
+      if(!chosen){
+        route=null;records=[];routes=[];resetLibraryRows();libraryReady=true;
+        emptyList.textContent='Создайте первый фототур.';$('panoList').append(emptyList);syncBulk();return;
+      }
+      const pid=chosen.projectId, scenes=await tourStore.list(pid);
+      if(token!==libraryRun||screen!=='panorama')return;
+      const scoped=scopeRoutes(pid,[chosen],scenes)[0];
+      if(!scoped)throw Error('Не удалось открыть выбранный фототур.');
+      const key=contextKey(pid,scoped.id);
+      if(selectionScope!==key){
+        resetLibraryRows();$('panoResults').replaceChildren();$('panoImportStatus').textContent='';
+        selectionScope=key;$('panoFilter').value='inside';
+      }
+      route=scoped;records=ordered(scopeRecords(route,scenes));routes=available;
       choose(pid,route.id);options($('tourChoice'),routes,route.id);
       libraryReady=true;renderLibraryRows();suggestions();
-    }catch(e){if(token===libraryRun&&screen==='panorama'&&active===pid){resetLibraryRows();$('panoImportStatus').textContent=errorText(e);}}
+    }catch(e){if(token===libraryRun&&screen==='panorama'){resetLibraryRows();$('panoImportStatus').textContent=errorText(e);}}
   }
   $('createTourForm').onsubmit=async e=>{
-    e.preventDefault();const pid=active,name=$('newTourName').value.trim();
-    if(!name||!inLibrary()||busy)return;
+    e.preventDefault();const name=$('newTourName').value.trim();
+    if(!name||!libraryReady||screen!=='panorama'||busy)return;
     busy=true;syncBulk();
-    try{const created=await tourStore.createRoute(pid,name);if(active===pid&&screen==='panorama'){choose(pid,created.id);$('newTourName').value='';await library();}}
-    catch(e){if(active===pid&&screen==='panorama')$('panoImportStatus').textContent=errorText(e);}
-    finally{busy=false;if(active===pid&&screen==='panorama')syncBulk();}
+    try{const created=await tourStore.createIndependent(name);choose(created.projectId,created.id);if(screen==='panorama'){$('newTourName').value='';await library();}}
+    catch(e){if(screen==='panorama')$('panoImportStatus').textContent=errorText(e);}
+    finally{busy=false;if(screen==='panorama')syncBulk();}
   };
-  $('tourChoice').onchange=e=>{if(!inLibrary()||busy)return;choose(active,e.target.value);resetMapLink();library();};
+  $('tourChoice').onchange=e=>{if(!libraryReady||busy)return;choose(null,e.target.value);resetMapLink();library();};
   function suggestions() {
     const box = $('suggestions'); box.replaceChildren();
     if(!inLibrary())return;
@@ -229,13 +237,13 @@ const tours = (() => {
       candidates.sort((a,b) => a.distance-b.distance); offer(s,candidates[0]?.b);
     });
     for (const [a,b] of pairs.values()) {
-      const leg = geoLeg(a,b), key = route.id, pid=active;
+      const leg = geoLeg(a,b), key = route.id, pid=owner();
       const accept = button('Связать',async () => {
-        if(busy||!inLibrary()||pid!==active||route.id!==key)return;
+        if(busy||!inLibrary()||pid!==owner()||route.id!==key)return;
         busy=true;accept.disabled=true;syncBulk();
-        try { await linkScenes(pid,key,a.id,b.id);if(pid===active&&screen==='panorama')await library(); }
-        catch (e) { if(pid===active&&screen==='panorama')$('panoImportStatus').textContent=errorText(e); }
-        finally {busy=false;if(pid===active&&screen==='panorama'){syncBulk();accept.disabled=false;}}
+        try { await linkScenes(pid,key,a.id,b.id);if(pid===owner()&&screen==='panorama')await library(); }
+        catch (e) { if(pid===owner()&&screen==='panorama')$('panoImportStatus').textContent=errorText(e); }
+        finally {busy=false;if(pid===owner()&&screen==='panorama'){syncBulk();accept.disabled=false;}}
       });
       box.append(row(a.caption + ' ↔ ' + b.caption,leg ? Math.round(leg.distance) + ' м' : 'По порядку маршрута',[accept]));
     }
@@ -308,7 +316,13 @@ const tours = (() => {
     const [w,h] = await imageSize(file);
     if (!w || !h || w!==2*h) throw Error('Требуется полная сфера 2:1, получено ' + w + ' × ' + h);
     const hash = await fingerprint(file);
-    if (await tourStore.findImport(pid,hash)) return 'Уже в проекте';
+    const existing=await tourStore.findImport(pid,hash);
+    if(existing){
+      const t=await tourStore.routeById(routeId);
+      if(!t||t.projectId!==pid)throw Error('Тур недоступен.');
+      if(t.members.includes(existing)&&Object.hasOwn(t.nodes||{},existing))return 'Уже в этом туре';
+      await tourStore.membershipBatch(pid,routeId,[existing],true);return 'Добавлена в выбранный тур';
+    }
     const display = await displayImage(file,w,h);
     const exif = await readExif(file);
     const scene = {id:id(),projectId:pid,kind:'panorama',hash,caption:file.name.replace(/\.[^.]+$/,'') || file.name,
@@ -317,31 +331,30 @@ const tours = (() => {
       north:exif.heading?.source === 'EXIF истинный' ? exif.heading.value : 0,northSource:exif.heading?.source === 'EXIF истинный' ? exif.heading.source : '',view:{yaw:0,pitch:0,hfov:90},
       time:exif.time || new Date(order).toISOString(),importOrder:order,links:[],info:[]};
     try { await tourStore.insert(scene,{original:file,display},routeId); }
-    catch (e) { if (e.name === 'ConstraintError') return 'Уже в проекте'; throw e; }
+    catch (e) { if(e.name==='ConstraintError'){const existing=await tourStore.findImport(pid,hash);if(existing){const t=await tourStore.routeById(routeId);if(t?.projectId===pid&&t.members.includes(existing))return 'Уже в этом туре';await tourStore.membershipBatch(pid,routeId,[existing],true);return 'Добавлена в выбранный тур';}}throw e; }
     return exif.gps ? 'Сохранена с координатами' : 'Сохранена без координат';
   }
   $('panoFiles').onchange = async e => {
-    const files = Array.from(e.target.files), pid = active;
-    if (!files.length || !project() || busy) return;
+    const files = Array.from(e.target.files), pid = owner(), importRoute=route?.id;
+    if (!files.length || !inLibrary() || busy || !importRoute) return;
     busy = true; e.target.disabled = true; $('panoResults').replaceChildren();syncBulk();
     const first = Date.now(),epoch=GF.epoch; let successes = 0, skipped = 0, failed = 0;
     try {
-      const importRoute = selected(pid,await tourStore.routes(pid)).id;
       for (const [i,file] of files.entries()) {
-         if(epoch!==GF.epoch||active!==pid)break;
+         if(epoch!==GF.epoch||owner()!==pid||route?.id!==importRoute)break;
         $('panoImportStatus').textContent = 'Импорт ' + (i+1) + ' из ' + files.length;
         const line = document.createElement('div');
         try {
           const message = await importFile(file,pid,first+i,importRoute);
           line.textContent = file.name + ' · ' + message;
-          if (message === 'Уже в проекте') skipped++; else successes++;
+          if (message === 'Уже в этом туре') skipped++; else successes++;
         } catch (error) { failed++; line.textContent = file.name + ' · ' + errorText(error); }
         $('panoResults').append(line);
       }
     } catch (error) { failed += files.length - successes - skipped - failed; $('panoResults').append(errorText(error)); }
     finally {
       busy = false; $('panoFiles').value = ''; $('panoFiles').disabled = false;
-      if(active!==pid||screen!=='panorama')return;
+      if(owner()!==pid||route?.id!==importRoute||screen!=='panorama')return;
       await library();
       $('panoImportStatus').textContent = 'Сохранено: ' + successes + ' · Повторы: ' + skipped + ' · Ошибки: ' + failed+(epoch!==GF.epoch?' · Очередь остановлена.':'');
     }
@@ -359,7 +372,7 @@ const tours = (() => {
     $('panoView').replaceChildren();
   }
   function workspaceState() {
-    return current?.projectId===active && route?.projectId===active ? {tourId:route.id,position:position()} : null;
+    return current?.projectId===owner() && route?.projectId===owner() ? {tourId:route.id,position:position()} : null;
   }
   function unmountMap() {
     if (!panel) return;
@@ -379,13 +392,13 @@ const tours = (() => {
   }
   function editRoute(edit,msg) {
     const key = current?.id;
-    return update(() => tourStore.routeWrite(active,route.id,t => edit(t,key)),msg);
+    return update(() => tourStore.routeWrite(owner(),route.id,t => edit(t,key)),msg);
   }
   function placeAt(point,key=placement) {
     if (!ready || !key || preview) return;
     setPlacement(null);
     if (key.type === 'arrow') {
-      return update(() => linkScenes(active,route.id,current.id,key.to,point),'Положение стрелки сохранено.');
+      return update(() => linkScenes(owner(),route.id,current.id,key.to,point),'Положение стрелки сохранено.');
     }
     const label = key.text;
     return editRoute((t,sceneId) => {
@@ -443,9 +456,9 @@ const tours = (() => {
     const node = nodeFor(current.id), s = current;
     $('sceneTitle').textContent = s.caption;
     $('sceneMode').textContent = [preview ? 'Просмотр' : 'Редактирование',route.name,s.caption,s.northSource ? 'Север задан' : 'Север не задан'].join(' · ');
-    options($('sceneTourChoice'),routes,route.id);
+    options($('sceneTourChoice'),[route],route.id);
     options($('scenePointChoice'),records.filter(r => nodeFor(r.id) || r.id === s.id),s.id);
-    $('sceneTourChoice').disabled = preview;
+    $('sceneTourChoice').disabled = true;
     membershipButton.hidden = preview || !!node;
     startButton.hidden = preview || !node;
     startButton.disabled = route.start === s.id;
@@ -538,23 +551,26 @@ const tours = (() => {
     host.addEventListener('pointercancel',() => { start = null; });
   }
   async function render(key,readOnly,view=null,message='',tourId=null) {
-    close(); const token = revision, pid = active;
+    close(); const token = revision;
     preview = readOnly;
     $('sceneTitle').textContent = 'Панорама'; $('sceneMode').textContent = '';
     editor.hidden = startButton.hidden = membershipButton.hidden = true;
     enableAim(false); status('Загрузка панорамы…');
     let url;
     try {
-      const [scenes,available] = await Promise.all([tourStore.list(pid),tourStore.routes(pid)]);
-      if (token !== revision || pid !== active) return;
-      records=ordered(scenes.filter(s=>s.projectId===pid));routes=scopeRoutes(pid,available,records);
-      route=tourId?routes.find(t=>t.id===tourId):selected(pid,routes);
-      const candidate=records.find(s=>s.id===key);
-      if(!route||!candidate||(readOnly&&tourId&&!route.nodes[key]))throw Error('Панорама недоступна в выбранном проекте или туре.');
+      const available=await tourStore.allRoutes();
+      if(token!==revision)return;
+      const chosen=tourId?available.find(t=>t.id===tourId):selected(null,available);
+      if(!chosen)throw Error('Фототур недоступен.');
+      const pid=chosen.projectId, scenes=await tourStore.list(pid);
+      if(token!==revision)return;
+      const scoped=scopeRoutes(pid,[chosen],scenes)[0];
+      const candidate=scenes.find(s=>s.id===key&&s.projectId===pid);
+      if(!scoped||!candidate||!scoped.members.includes(key))throw Error('Панорама недоступна в выбранном туре.');
       const blobs=await tourStore.image(key);
-      if(token!==revision||pid!==active)return;
+      if(token!==revision)return;
       if(!blobs)throw Error('Изображение панорамы не найдено.');
-      current=candidate;if(tourId)choose(pid,route.id);
+      route=scoped;routes=available;records=ordered(scopeRecords(route,scenes));current=candidate;choose(pid,route.id);
       fillEditor(); enableAim(false);
       const node = nodeFor(key), host = element('div','sphere-canvas');
       $('panoView').replaceChildren(host); url = URL.createObjectURL(blobs.display || blobs.original);
@@ -585,7 +601,7 @@ const tours = (() => {
     } catch (e) { if (token === revision) { if (url && !releaseViewer) URL.revokeObjectURL(url); status(errorText(e)); } }
   }
   async function update(operation,message) {
-    if (!isScene() || preview || route?.projectId!==active) return;
+    if (!isScene() || preview || route?.projectId!==owner()) return;
     const token = revision, key = current.id, tourId = route.id, view = position();
     try { await operation(); if (token === revision) await render(key,false,view,message,tourId); }
     catch (e) { if (token === revision) status(errorText(e)); }
@@ -626,66 +642,53 @@ const tours = (() => {
   $('sceneTourChoice').onchange = e => {
     const tourId = e.target.value;
     if (!current || preview) return;
-    choose(active,tourId); resetMapLink(); render(current.id,false,position(),'',tourId);
+    choose(owner(),tourId); resetMapLink(); render(current.id,false,position(),'',tourId);
   };
   $('scenePointChoice').onchange = e => { if (e.target.value) follow(e.target.value); };
-  $('editSceneOnMap').onclick = () => { if (current) { pendingPhotoId = current.id; go('map'); } };
+  $('editSceneOnMap').onclick = () => { if(current&&route)navigation(current.id,false,route.id); };
   $('routeMode').onchange = suggestions;
-  async function previewTour(back) {
-    try {
-      const pid = active, dest = screen;
-      const [available,scenes]=await Promise.all([tourStore.routes(pid),tourStore.list(pid)]);
-      if (pid !== active || dest !== screen) return;
-      const chosen=selected(pid,scopeRoutes(pid,available,scenes));
-      if (chosen?.start) navigation(chosen.start,true,chosen.id);
-      else (back === 'links' ? $('linksStatus') : $('panoImportStatus')).textContent = 'Добавьте панораму в выбранный тур.';
-    } catch (e) { (screen === 'links' ? $('linksStatus') : $('panoImportStatus')).textContent = errorText(e); }
+  async function previewTour(back){
+    const dest=screen;
+    try{
+      const available=await tourStore.allRoutes();const chosen=selected(null,available);
+      if(dest!==screen)return;
+      if(chosen){
+        const scenes=await tourStore.list(chosen.projectId);
+        if(dest!==screen)return;
+        const scoped=scopeRoutes(chosen.projectId,[chosen],scenes)[0];
+        if(scoped?.start){route=scoped;records=ordered(scopeRecords(route,scenes));choose(route.projectId,route.id);navigation(route.start,true,route.id);return;}
+      }
+      (back==='links'?$('linksStatus'):$('panoImportStatus')).textContent='Добавьте панораму в выбранный фототур.';
+    }catch(e){if(dest===screen)(back==='links'?$('linksStatus'):$('panoImportStatus')).textContent=errorText(e);}
   }
   $('tourPreview').onclick = () => previewTour('panorama');
   $('previewScene').onclick = () => { if(current&&nodeFor(current.id))navigation(current.id,true,route.id);else status('Сначала включите панораму в выбранный тур.'); };
   $('closeScene').onclick = () => go(returnTo);
-  function mapSelect(s,readOnly) {
-    if(s.projectId!==active)return;
-    if(mapSource&&mapSource.projectId!==active)resetMapLink();
-    $('mapSceneActions').hidden = false;
-    $('mapViewScene').hidden = true;
-    const b = $('mapConnectScene'); b.hidden = readOnly;
-    b.textContent = mapSource && mapSource.id !== s.id ? 'Создать переход сюда' : mapSource ? 'Отменить выбор' : 'Связать с другой точкой';
-    b.onclick = async () => {
-      if (readOnly||s.projectId!==active||screen!=='map') return;
-      const projectId = s.projectId;
-      if (mapSource && mapSource.id !== s.id) {
-        const a = mapSource; b.disabled = true;
-        try {
-          if(a.projectId!==projectId)throw Error('Точки из разных проектов.');
-          await linkScenes(projectId,a.tourId,a.id,s.id);
-          if(active!==projectId||screen!=='map')return;
-          resetMapLink(); $('mapLinkHint').hidden=false; $('mapLinkHint').textContent = a.caption + ' ↔ ' + s.caption + ' · Переходы сохранены.';
-          if (current?.id === s.id && route.id === a.tourId) await render(s.id,false,position(),'',a.tourId);
-        } catch (e) { $('mapLinkHint').hidden = false; $('mapLinkHint').textContent = errorText(e); }
-        finally { b.disabled = false; if (screen === 'map' && current?.id === s.id) mapSelect(s,readOnly); }
-      } else {
-        const selecting = !mapSource; resetMapLink();
-        if (selecting) {
-          try {
-            const available = await tourStore.routes(projectId);
-            if(active!==projectId||screen!=='map'||current?.id!==s.id)return;
-            const chosen = selected(projectId,available,route?.projectId === projectId ? route.id : null);
-            if (!chosen.nodes[s.id]) throw Error('Сначала включите панораму в выбранный тур.');
-            mapSource = {id:s.id,caption:s.caption,tourId:chosen.id,projectId};
-            $('mapLinkHint').hidden=false; $('mapLinkHint').textContent = 'Тур «' + chosen.name + '». Выберите вторую панораму на карте.';
-          } catch (e) { $('mapLinkHint').hidden = false; $('mapLinkHint').textContent = errorText(e); }
-        }
-        if (screen === 'map' && current?.id === s.id) mapSelect(s,readOnly);
+  function mapSelect(s,readOnly,tourId){
+    if(!tourId||s.kind!=='panorama')return;
+    if(mapSource&&mapSource.tourId!==tourId)resetMapLink();
+    $('mapSceneActions').hidden=false;$('mapViewScene').hidden=true;
+    const b=$('mapConnectScene');b.hidden=readOnly;
+    b.textContent=mapSource&&mapSource.id!==s.id?'Создать переход сюда':mapSource?'Отменить выбор':'Связать с другой точкой';
+    b.onclick=async()=>{
+      if(readOnly||screen!=='map'||current?.id!==s.id||route?.id!==tourId||!nodeFor(s.id))return;
+      const pid=s.projectId;
+      if(mapSource&&mapSource.id!==s.id){
+        const a=mapSource;b.disabled=true;
+        try{if(a.tourId!==tourId||a.projectId!==pid)throw Error('Панорамы из разных туров.');
+          await linkScenes(pid,tourId,a.id,s.id);if(screen!=='map'||route?.id!==tourId)return;
+          resetMapLink();$('mapLinkHint').hidden=false;$('mapLinkHint').textContent=a.caption+' ↔ '+s.caption+' · Переходы сохранены.';
+          if(current?.id===s.id)await render(s.id,false,position(),'',tourId);
+        }catch(e){$('mapLinkHint').hidden=false;$('mapLinkHint').textContent=errorText(e);}
+        finally{b.disabled=false;if(screen==='map'&&current?.id===s.id&&route?.id===tourId)mapSelect(s,readOnly,tourId);}
+      }else{
+        const selecting=!mapSource;resetMapLink();
+        if(selecting){mapSource={id:s.id,caption:s.caption,tourId,projectId:pid};$('mapLinkHint').hidden=false;$('mapLinkHint').textContent='Тур «'+route.name+'». Выберите вторую панораму на карте.';}
+        mapSelect(s,readOnly,tourId);
       }
     };
   }
   function resetMapLink() { mapSource = null; $('mapLinkHint').hidden = true; }
-  window.addEventListener('geo-project-changed',()=>{
-    libraryRun++;if(panel)unmountMap();else close();resetMapLink();
-    records=[];routes=[];route=null;lastProject=undefined;resetLibraryRows();
-    $('sceneTourChoice').replaceChildren();$('scenePointChoice').replaceChildren();$('targetScene').replaceChildren();$('hotspotList').replaceChildren();
-    $('panoFiles').value='';$('panoResults').replaceChildren();$('panoImportStatus').textContent='';$('newTourName').value='';
-  });
+  // Work project switches do not alter the independent tour catalog or chosen tour.
   return {library,openScene,close,mapSelect,mountMap,unmountMap,resize,workspaceState,resetMapLink,previewTour,get busy(){return busy;}};
 })();

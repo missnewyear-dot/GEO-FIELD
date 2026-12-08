@@ -41,7 +41,7 @@ const GF = (() => {
   }
   function closeAll(){rememberDraft();document.querySelectorAll('dialog[open]').forEach(d=>d.close());}
   function stopQueues(){stopEpoch++;log('cancel-queues');}
-  function report(){return JSON.stringify({version:'0.10.3',section:screen,dialogs:document.querySelectorAll('dialog[open]').length,operations:{dbWrites:activeWrites,photoSave:!!saving,archive:!!archiveBusy,move:!!libraryState.moving,tour:!!tours.busy,point:!!mapUI.busy},camera:stream?'active':'stopped',draft:!!draft,events:history},null,2);}
+  function report(){return JSON.stringify({version:'0.10.3.1',section:screen,dialogs:document.querySelectorAll('dialog[open]').length,operations:{dbWrites:activeWrites,photoSave:!!saving,archive:!!archiveBusy,move:!!libraryState.moving,tour:!!tours.busy,point:!!mapUI.busy},camera:stream?'active':'stopped',draft:!!draft,events:history},null,2);}
   function init(){
     const dialog=document.createElement('dialog');dialog.id='gfDiagnostics';dialog.innerHTML='<h2>Диагностика GEO FIELD</h2><p class="sub">Журнал не содержит координат, имён объектов или файлов.</p><textarea id="gfDiagnosticText" readonly rows="9" style="width:100%;font-size:12px"></textarea><div class="row"><button id="gfCopy" class="secondary">Копировать журнал</button><button id="gfStop" class="secondary">Остановить очереди</button></div><p class="sub" id="gfDiagnosticStatus"></p><button id="gfHome" class="wide">На главную</button><button id="gfReload" class="secondary wide">Перезагрузить интерфейс</button><button id="gfClose" class="secondary wide">Закрыть</button>';
     document.body.append(dialog);

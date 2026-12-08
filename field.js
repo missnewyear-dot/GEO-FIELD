@@ -31,11 +31,11 @@ $('leaveCamera').onclick=navBack;
 $('closeMapPreview').onclick=navBack;
 function go(destination,options={}) {
   if(!$(destination)?.matches('main>section'))return false;
-  if(destination===screen&&!options.newView&&!options.back&&!options.recover&&navigationProject===active)return true;
+  if(destination===screen&&!options.newView&&!options.back&&!options.recover&&navigationProject===active&&!(destination==='map'&&mapUI.snapshotView()?.previewTourId))return true;
   if(screen==='photo'&&draft&&destination!=='photo'){GF.rememberDraft();GF.log('draft-kept');}
   if(destination!==screen||options.recover)GF.closeAll();
   let next=destination;
-  if(['photo','archive','panorama','scene'].includes(next) && !project())next='projects';
+  if(['photo','archive'].includes(next) && !project())next='projects';
   const projectChanged=navigationProject!==active;
   if(projectChanged){navigation.length=0;navigationProject=active;}
   const restore=options.restore?.project===active?options.restore:null;
@@ -79,48 +79,42 @@ function go(destination,options={}) {
 }
 window.openTourWorkspace=(key,{readOnly=false,tourId=null}={})=>{
   pendingPhotoId=key;
-  if(!go('map',{newView:screen==='map',preview:readOnly,tourId:readOnly?tourId:null})){pendingPhotoId=null;return false}
+  if(!go('map',{newView:screen==='map',preview:readOnly,tourId})){pendingPhotoId=null;return false}
   return true;
 };
 function openMapPreview() { enteringMapPreview = true; go('map'); }
 $('previewMap').onclick = openMapPreview;
 $('previewTour').onclick = () => tours.previewTour('links');
-async function refreshHome() {
-  const pid = active;
-  if (!project()) { $('homeStatus').textContent = 'Создайте проект для съёмки и импорта.'; return; }
-  try {
-    const [photos, scenes] = await Promise.all([countPhotos(pid),tourStore.list(pid)]);
-    if (active === pid && screen === 'home') $('homeStatus').textContent = photos + ' фото · ' + scenes.length + ' панорам · На устройстве';
-  } catch (e) { if (active === pid) $('homeStatus').textContent = 'Ошибка чтения хранилища: ' + e.message; }
+async function refreshHome(){
+  const pid=active;
+  try{
+    const [photos,all]=await Promise.all([project()?countPhotos(pid):Promise.resolve(0),tourStore.allRoutes()]);
+    if(active===pid&&screen==='home')$('homeStatus').textContent=(project()?photos+' фото в проекте':'Выберите проект для фотосъёмки')+' · '+all.length+' самостоятельных фототуров · На устройстве';
+  }catch(e){if(active===pid)$('homeStatus').textContent='Ошибка чтения хранилища: '+e.message;}
 }
-async function showStorage() {
-  const pid = active, el = $('storageSummary');
-  el.textContent = project() ? 'Подсчёт материалов…' : 'Выберите проект';
-  if (!project()) return;
-  try {
-    const [photos, scenes] = await Promise.all([getPhotos(pid,{includeTrash:true}),tourStore.list(pid)]);
-    if (pid !== active || screen !== 'storage') return;
-    const bytes = photos.reduce((n,r) => n + photoBytes(r),0) + scenes.reduce((n,s) => n+s.bytes,0);
-    const inTrash=photos.filter(r=>r.trashedAt).length;
-    el.textContent = project().name + ' · ' + (photos.length-inTrash) + ' фото · ' + inTrash + ' в корзине · ' + scenes.length + ' панорам · Объём изображений около ' + (bytes/1048576).toFixed(1) + ' МБ.';
-  } catch (e) { el.textContent = 'Ошибка чтения: ' + e.message; }
+async function showStorage(){
+  const pid=active,el=$('storageSummary');el.textContent='Подсчёт материалов…';
+  try{
+    const [photos,scenes]=await Promise.all([project()?getPhotos(pid,{includeTrash:true}):Promise.resolve([]),tourStore.allScenes()]);
+    if(pid!==active||screen!=='storage')return;
+    const pbytes=photos.reduce((n,r)=>n+photoBytes(r),0),sbytes=scenes.reduce((n,s)=>n+(s.bytes||0),0),trash=photos.filter(r=>r.trashedAt).length;
+    el.textContent=(project()?.name||'Нет рабочего проекта')+' · '+(photos.length-trash)+' фото · '+trash+' в корзине · '+(pbytes/1048576).toFixed(1)+' МБ. Независимые фототуры: '+scenes.length+' сохранённых панорам · '+(sbytes/1048576).toFixed(1)+' МБ.';
+  }catch(e){if(pid===active&&screen==='storage')el.textContent='Ошибка чтения: '+e.message;}
 }
-async function showLinks() {
-  const pid = active; previewPhotos = [];
-  $('previewPhotoSelect').replaceChildren(); $('linksStatus').textContent = '';
-  $('previewMap').disabled = $('previewTour').disabled = $('previewPhotoBtn').disabled = true;
-  if (!project()) { $('linksStatus').textContent = 'Выберите проект.'; return; }
-  $('previewMap').disabled = false;
-  const [photos, scenes] = await Promise.allSettled([getPhotos(pid),tourStore.list(pid)]);
-  if (active !== pid || screen !== 'links') return;
-  if (scenes.status === 'fulfilled') $('previewTour').disabled = !scenes.value.length;
-  if (photos.status === 'fulfilled') {
-    previewPhotos = photos.value.sort((a,b) => String(b.time).localeCompare(String(a.time)));
-    $('previewPhotoSelect').replaceChildren(...previewPhotos.map(r => new Option(photoDisplayName(r),r.id)));
-    $('previewPhotoBtn').disabled = !previewPhotos.length;
-    if (!previewPhotos.length) $('previewPhotoSelect').add(new Option('Нет снимков',''));
+async function showLinks(){
+  const pid=active;previewPhotos=[];$('previewPhotoSelect').replaceChildren();$('linksStatus').textContent='';
+  $('previewMap').disabled=$('previewTour').disabled=$('previewPhotoBtn').disabled=true;
+  $('previewMap').disabled=!project();
+  const [photos,all]=await Promise.allSettled([project()?getPhotos(pid):Promise.resolve([]),tourStore.allRoutes()]);
+  if(active!==pid||screen!=='links')return;
+  if(all.status==='fulfilled')$('previewTour').disabled=!all.value.some(t=>t.members?.length);
+  if(photos.status==='fulfilled'){
+    previewPhotos=photos.value.sort((a,b)=>String(b.time).localeCompare(String(a.time)));
+    $('previewPhotoSelect').replaceChildren(...previewPhotos.map(r=>new Option(photoDisplayName(r),r.id)));
+    $('previewPhotoBtn').disabled=!previewPhotos.length;
+    if(!previewPhotos.length)$('previewPhotoSelect').add(new Option('Нет снимков',''));
   }
-  if (photos.status === 'rejected' || scenes.status === 'rejected') $('linksStatus').textContent = 'Часть локальных материалов не удалось прочитать.';
+  if(photos.status==='rejected'||all.status==='rejected')$('linksStatus').textContent='Часть локальных материалов не удалось прочитать.';
 }
 function lightbox(record) {
   if (!record || record.projectId !== active) return;
@@ -426,6 +420,8 @@ function prepareOffline() {
   }).catch(()=>{output.textContent='Браузер не смог сохранить автономную копию приложения.'});
 }
 GF.init();
+// Synchronize the visible version even when the browser has retained an older HTML shell.
+{const badge=document.querySelector('header .version');if(badge)badge.textContent='v0.10.3.1';}
 setupTelegram();
 go('home',{recover:true});
 prepareOffline();

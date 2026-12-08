@@ -141,6 +141,11 @@ const tourStore = (() => {
       tx.objectStore('routes').add(route);
     });
   }
+  // Independent tour catalog; legacy routes keep their existing storage owner and IDs.
+  const allRoutes=()=>read('routes',s=>s.getAll());
+  const allScenes=()=>read('scenes',s=>s.getAll());
+  const routeById=key=>typeof key==='string'&&key?read('routes',s=>s.get(key)):Promise.resolve(null);
+  function createIndependent(name){return createRoute('tour/'+id(),name);}
   // Validate every member against the actual scene store in one atomic transaction.
   function membershipBatch(pid,key,keys,include) {
     if(typeof pid!=='string'||!pid||typeof key!=='string'||!key) return Promise.reject(Error('Выберите проект и тур.'));
@@ -158,9 +163,11 @@ const tourStore = (() => {
         try{
           if(!route||route.projectId!==pid)throw Error('Тур принадлежит другому проекту.');
           for(const k of unique)if(records.get(k)?.projectId!==pid)throw Error('Панорама принадлежит другому проекту.');
-          if(include){for(const k of unique){if(route.members.includes(k)&&!Object.hasOwn(route.nodes,k))route.members=route.members.filter(id=>id!==k);addMember(route,records.get(k));}}
+          route.detached=Array.isArray(route.detached)?route.detached:[];
+          if(include){for(const k of unique){if(route.members.includes(k)&&!Object.hasOwn(route.nodes,k))route.members=route.members.filter(id=>id!==k);addMember(route,records.get(k));}route.detached=route.detached.filter(k=>!unique.includes(k));}
           else{
             const remove=new Set(unique);
+            route.detached=[...new Set([...route.detached,...route.members.filter(k=>remove.has(k))])];
             route.members=route.members.filter(k=>!remove.has(k));
             for(const k of unique)delete route.nodes[k];
             for(const node of Object.values(route.nodes))node.links=node.links.filter(l=>!remove.has(l.to));
@@ -175,7 +182,7 @@ const tourStore = (() => {
     }));
   }
   function membership(pid,key,scene,include){return membershipBatch(pid,key,[scene?.id],include);}
-  return {list, image, findImport, insert, change, routes, createRoute, routeWrite, membership, membershipBatch, defaultId};
+  return {list, image, findImport, insert, change, routes, createRoute, routeWrite, membership, membershipBatch, defaultId, allRoutes, allScenes, routeById, createIndependent};
 })();
 
 async function originalSceneGps(scene) {

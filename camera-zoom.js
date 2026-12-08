@@ -98,7 +98,7 @@ const cameraZoomUI = (() => {
   for(const event of ['pointerup','pointercancel','lostpointercapture'])ring.addEventListener(event,()=>{dialPointer=null;});
   ring.addEventListener('keydown',e=>{if(['ArrowRight','ArrowUp','ArrowLeft','ArrowDown','Home','End'].includes(e.key)){e.preventDefault();set(e.key==='Home'?min:e.key==='End'?max:target+(['ArrowRight','ArrowUp'].includes(e.key)?step:-step));}});
   minus.onclick=()=>set(target-step);plus.onclick=()=>set(target+step);done.onclick=hideDial;
-  const versionBadge=document.querySelector('header .version');if(versionBadge)versionBadge.textContent='v0.10.2.1';
+  // Version is owned by the application shell, not the camera module.
   document.title='GEO FIELD 0.10.2.1';
   return {attach,detach,capture,hideDial,get adjusting(){return !!job;}};
 })();
