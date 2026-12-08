@@ -1,10 +1,9 @@
 'use strict';
-
 // Only the application shell belongs here. Media, location, map tiles and
 // Telegram launch parameters are deliberately outside the cache key space.
 const scope = self.registration.scope;
 const prefix = 'geo-field-shell:' + new URL(scope).pathname + ':';
-const cacheName = prefix + '0.10.2-camera-1';
+const cacheName = prefix + '0.10.2.1-camera-touch';
 const paths = ['index.html','field.css','workspace.css','camera.css','tour-ui.css','photo-library.css',
   'stability.js','camera-zoom.js','field.js','map.js','photo-library.js','tours.js','tour-store.js','vendor/pannellum/pannellum.css',
   'pannellum-stable.js'];
