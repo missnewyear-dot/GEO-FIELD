@@ -4,6 +4,7 @@ const tours = (() => {
   let records = [], routes = [], route, current, viewer, releaseViewer;
   let revision = 0, libraryRun = 0, ready = false, busy = false, lastProject, mapSource;
   let panel, preview = false, returnTo = 'panorama', raf = 0, placement;
+  let sceneSaving=false, navTarget=null, navThumbURL='', navThumbRun=0;
   let preferredTour = null;
   const owner=()=>route?.projectId||'';
   const editor = $('sceneEditor'), scene = $('scene');
@@ -61,11 +62,76 @@ const tours = (() => {
   const coordinates = element('details'), coordLabel = element('summary',null,'Координаты вручную');
   const inputs = $('sceneLat').closest('.row');
   inputs.before(coordinates); coordinates.append(coordLabel,inputs);
-  $('placeLink').textContent = 'Указать стрелку на сфере';
+  $('placeLink').textContent = 'Посмотреть цель и поставить стрелку';
   $('placeInfo').textContent = 'Указать метку на сфере';
   editor.querySelector('p.sub').textContent = 'Для калибровки севера и начального взгляда наведите центр кадра. Для стрелки или метки выберите место на сфере.';
   const cancelPlace = button('Отменить размещение',() => { setPlacement(null); status('Размещение отменено.'); });
   cancelPlace.id='tourCancelPlacement';cancelPlace.hidden = true; $('sceneStatus').after(cancelPlace);
+  // The navigation overlay stays with the sphere, even when the editor is docked.
+  const navBox=element('div','tour-nav-box');navBox.id='tourNavBox';navBox.hidden=true;
+  const navToggle=button('Переходы',()=>{navBody.hidden=!navBody.hidden;navToggle.setAttribute('aria-expanded',String(!navBody.hidden));if(navBody.hidden)resetMapLink();else refreshNav();});
+  navToggle.id='tourNavToggle';navToggle.setAttribute('aria-expanded','false');
+  const navBody=element('div','tour-nav-body');navBody.id='tourNavBody';navBody.hidden=true;
+  const navLinks=element('div','tour-nav-links'),navEdit=element('div','tour-nav-edit'),navCandidates=element('div','tour-nav-candidates'),navPreview=element('div','tour-nav-preview');
+  const pickButton=button('Выбрать на карте',()=>beginMapPick());
+  const navHint=element('p','sub');navHint.setAttribute('role','status');
+  navEdit.append(pickButton,navHint,navCandidates,navPreview);navBody.append(navLinks,navEdit);navBox.append(navToggle,navBody);$('sceneFrame').append(navBox);
+  function clearThumb(){navThumbRun++;if(navThumbURL)URL.revokeObjectURL(navThumbURL);navThumbURL='';navPreview.replaceChildren();}
+  function resetNav(){navTarget=null;clearThumb();navLinks.replaceChildren();navCandidates.replaceChildren();navHint.textContent='';navBody.hidden=true;navBox.hidden=true;navToggle.setAttribute('aria-expanded','false');}
+  function distanceTo(s){const leg=current&&geoLeg(current,s);return leg&&Number.isFinite(leg.distance)?leg.distance:Infinity;}
+  function distanceLabel(s){const d=distanceTo(s);return Number.isFinite(d)?(d<10?d.toFixed(1):Math.round(d))+' м':'Без координат';}
+  function nearby(){return records.filter(s=>current&&s.id!==current.id&&nodeFor(s.id)).sort((a,b)=>{const x=distanceTo(a),y=distanceTo(b);return x===y?String(a.caption).localeCompare(String(b.caption),'ru'):x-y;});}
+  function refreshNav(){
+    if(!current||!nodeFor(current.id)){navBox.hidden=true;return;}
+    navBox.hidden=false;const links=nodeFor(current.id).links||[];navToggle.textContent='Переходы · '+links.length;
+    navLinks.replaceChildren(element('strong',null,'Готовые переходы'));
+    for(const l of links){const s=records.find(r=>r.id===l.to&&nodeFor(r.id));if(!s)continue;
+      const line=element('div','tour-nav-line');const open=button(s.caption+' · '+distanceLabel(s),()=>follow(s.id));open.disabled=!ready||sceneSaving;
+      const aim=button('↗',()=>{if(!ready||!viewer)return;const p=arrowPosition(l,{...current,view:nodeFor(current.id).view},s);viewer.lookAt(Number.isFinite(p.pitch)?p.pitch:0,Number.isFinite(p.yaw)?p.yaw:0,viewer.getHfov(),400);navBody.hidden=true;navToggle.setAttribute('aria-expanded','false');});aim.setAttribute('aria-label','Показать стрелку к '+s.caption);aim.disabled=!ready;
+      line.append(open,aim);navLinks.append(line);
+    }
+    if(!links.length)navLinks.append(element('p','sub','Переходы ещё не созданы.'));
+    navEdit.hidden=preview;pickButton.hidden=!panel;pickButton.disabled=!ready||sceneSaving;
+    if(preview)return;
+    const picking=!!mapSource;pickButton.textContent=picking?'Отменить выбор на карте':'Выбрать на карте';
+    navHint.textContent=picking?'Нажмите соседнюю точку на карте. Исходная панорама останется открытой.':'Ближайшие панорамы этого тура';
+    navCandidates.replaceChildren();
+    for(const s of nearby().slice(0,5)){
+      const linked=links.some(l=>l.to===s.id),b=button(s.caption+' · '+distanceLabel(s)+(linked?' · есть связь':''),()=>{resetMapLink();selectNavTarget(s.id);});
+      b.setAttribute('aria-pressed',String(navTarget===s.id));b.disabled=!ready||sceneSaving;navCandidates.append(b);
+    }
+    if(!nearby().length)navCandidates.append(element('p','sub','В туре нет других панорам.'));
+  }
+  async function selectNavTarget(key){
+    if(preview||!ready||!current||sceneSaving||key===current.id||!nodeFor(key))return;
+    resetMapLink();
+    const target=records.find(s=>s.id===key&&s.projectId===owner());if(!target)return;
+    clearThumb();navTarget=key;const token=revision,thumb=navThumbRun;
+    $('targetScene').value=key;navBox.hidden=false;navBody.hidden=false;navToggle.setAttribute('aria-expanded','true');refreshNav();
+    const title=element('strong',null,target.caption+' · '+distanceLabel(target));
+    const img=element('img','tour-target-image');img.alt='Миниатюра '+target.caption;img.hidden=true;
+    const msg=element('p','sub','Загрузка миниатюры…');
+    const create=button('Указать стрелку на сфере',()=>{if(!ready||sceneSaving||revision!==token||!nodeFor(key))return;navBody.hidden=true;navToggle.setAttribute('aria-expanded','false');setPlacement({type:'arrow',to:key});});
+    create.disabled=!ready||sceneSaving;
+    navPreview.append(title,img,msg,create);
+    try{const blobs=await tourStore.image(key);if(token!==revision||thumb!==navThumbRun||navTarget!==key)return;
+      const blob=blobs?.display||blobs?.original;if(!blob)throw Error('Изображение отсутствует');
+      navThumbURL=URL.createObjectURL(blob);img.onload=()=>{img.hidden=false;msg.hidden=true;};img.onerror=()=>{img.hidden=true;msg.hidden=false;msg.textContent='Миниатюра недоступна.';};img.src=navThumbURL;
+    }catch(e){if(token===revision&&thumb===navThumbRun)msg.textContent='Миниатюра недоступна.';}
+  }
+  function beginMapPick(){
+    if(preview||!panel||!ready||sceneSaving||!current||!nodeFor(current.id))return;
+    if(mapSource){resetMapLink();refreshNav();return;}
+    setPlacement(null);mapSource={id:current.id,tourId:route.id,projectId:owner()};
+    navBox.hidden=false;navBody.hidden=false;navToggle.setAttribute('aria-expanded','true');refreshNav();
+    mapUI.beginTourPick();
+  }
+  function chooseMapTarget(s,tourId){
+    if(!mapSource)return false;
+    if(preview||!ready||sceneSaving||!current||mapSource.id!==current.id||mapSource.tourId!==tourId||route?.id!==tourId||s?.projectId!==owner()||!nodeFor(s.id))return true;
+    if(s.id===current.id){navHint.textContent='Выберите другую панораму.';return true;}
+    resetMapLink();selectNavTarget(s.id);return true;
+  }
   function options(el,rows,key) {
     el.replaceChildren(...rows.map(r => new Option(r.name || r.caption,r.id)));
     el.value = key || '';
@@ -81,7 +147,8 @@ const tours = (() => {
     return openScene(key,readOnly,screen === 'map' ? 'map' : 'panorama');
   }
   function follow(key) {
-    if(!current||current.projectId!==owner()||!records.some(r=>r.id===key&&r.projectId===owner())||!nodeFor(key))return;
+    if(!ready||sceneSaving||!current||current.projectId!==owner()||!records.some(r=>r.id===key&&r.projectId===owner())||!nodeFor(key)||key===current.id)return;
+    resetMapLink();
     if (panel) panel.onNavigate(key);
     else openScene(key,preview,returnTo);
   }
@@ -366,7 +433,7 @@ const tours = (() => {
     if (value) status('Нажмите на нужное место внутри сферы. Сферу можно повернуть перед выбором.');
   }
   function close() {
-    revision++; ready = false; current = null; setPlacement(null);
+    revision++; ready = false; current = null; setPlacement(null); resetMapLink(); resetNav();
     cancelAnimationFrame(raf); panel?.onView?.(null);
     if(releaseViewer){try{releaseViewer()}catch(e){GF.log('viewer-release-error',e)}}
     releaseViewer = viewer = null;
@@ -410,35 +477,43 @@ const tours = (() => {
     },'Положение метки сохранено.');
   }
   function hotspot(item,kind,label,action,key) {
-    return {type:'info',cssClass:kind,yaw:item.yaw,pitch:item.pitch,
+    const token=revision;
+    const yaw=Number.isFinite(item.yaw)?signedYaw(item.yaw):0,pitch=Number.isFinite(item.pitch)?Math.max(-89.5,Math.min(89.5,item.pitch)):0;
+    return {type:'info',cssClass:kind,yaw,pitch,
       createTooltipFunc(el) {
-        el.classList.add('pnlm-hotspot'); el.setAttribute('role','button'); el.tabIndex = 0;
-        el.title = label; el.setAttribute('aria-label',label);
-        const tag = element('span','tour-pin-label',label); el.append(tag);
-        el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); action(); } };
-        if (preview) { el.onclick = action; return; }
-        let start = null, dragged = false;
-        el.onpointerdown = e => {
-          if (e.button !== 0 || placement) return;
-          start = {x:e.clientX,y:e.clientY}; dragged = false;
-          el.setPointerCapture(e.pointerId);
+        el.classList.add('pnlm-hotspot','pnlm-pointer');el.setAttribute('role','button');el.tabIndex=0;
+        el.title=label;el.setAttribute('aria-label',label);
+        if(kind==='geo-arrow'){
+          const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 32 32');svg.setAttribute('aria-hidden','true');
+          const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d','M5 19 L16 8 L27 19 M16 9 V27');path.setAttribute('fill','none');path.setAttribute('stroke','white');path.setAttribute('stroke-width','4');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);el.append(svg);
+        }
+        const tag=element('span','tour-pin-label',label);el.append(tag);
+        let start=null,lastPointer=0;
+        const active=()=>token===revision&&ready&&!sceneSaving&&!placement;
+        const activate=()=>{if(active())action();};
+        const stop=e=>{if(!placement)e.stopPropagation();};
+        for(const name of ['mousedown','mouseup','touchstart','touchmove','touchend','dblclick'])el.addEventListener(name,stop);
+        el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();activate();}};
+        el.onpointerdown=e=>{
+          if(placement||e.button!==0||!e.isPrimary||!active())return;
+          e.preventDefault();e.stopPropagation();start={x:e.clientX,y:e.clientY,id:e.pointerId,dragged:false};
+          try{el.setPointerCapture(e.pointerId);}catch{}
         };
-        el.onpointermove = e => {
-          if (!start) return;
-          if (Math.hypot(e.clientX-start.x,e.clientY-start.y)>6) {
-            dragged = true; el.classList.add('dragging');
-            el.style.translate = (e.clientX-start.x) + 'px ' + (e.clientY-start.y) + 'px';
-          }
+        el.onpointermove=e=>{
+          if(!start||start.id!==e.pointerId)return;e.stopPropagation();
+          if(Math.hypot(e.clientX-start.x,e.clientY-start.y)>7)start.dragged=true;
+          if(start.dragged&&!preview){el.classList.add('dragging');el.style.translate=(e.clientX-start.x)+'px '+(e.clientY-start.y)+'px';}
         };
-        el.onpointerup = e => {
-          if (!start) return;
-          start = null; el.classList.remove('dragging'); el.style.translate = '';
-          if (dragged) {
-            const [pitch,yaw] = viewer.mouseEventToCoords(e); placeAt({yaw,pitch},key);
-          }
+        el.onpointerup=e=>{
+          if(!start||start.id!==e.pointerId)return;
+          e.preventDefault();e.stopPropagation();lastPointer=Date.now();const dragged=start.dragged||Math.hypot(e.clientX-start.x,e.clientY-start.y)>7;
+          start=null;el.classList.remove('dragging');el.style.translate='';
+          if(!active())return;
+          if(dragged){if(!preview&&viewer){const [p,y]=viewer.mouseEventToCoords(e);if(Number.isFinite(p)&&Number.isFinite(y))placeAt({yaw:y,pitch:p},key);}}
+          else activate();
         };
-        el.onpointercancel = () => { start = null; dragged = false; el.style.translate = ''; el.classList.remove('dragging'); };
-        el.onclick = e => { if (!dragged && !placement) action(); else e.preventDefault(); dragged = false; };
+        el.onpointercancel=()=>{start=null;lastPointer=Date.now();el.style.translate='';el.classList.remove('dragging');};
+        el.onclick=e=>{e.preventDefault();e.stopPropagation();if(Date.now()-lastPointer>700)activate();};
       }};
   }
   function hotSpots(node) {
@@ -467,7 +542,8 @@ const tours = (() => {
     editor.hidden = preview; $('sceneFrame').classList.toggle('preview',preview);
     $('sceneName').value = s.caption; $('sceneLat').value = s.gps?.lat ?? ''; $('sceneLon').value = s.gps?.lon ?? '';
     $('editSceneOnMap').hidden = !!panel;
-    $('targetScene').replaceChildren(...records.filter(r => r.id !== s.id && nodeFor(r.id)).map(r => new Option(r.caption,r.id)));
+    $('targetScene').replaceChildren(...nearby().map(r => new Option(r.caption+' · '+distanceLabel(r),r.id)));
+    refreshNav();
     $('hotspotList').replaceChildren();
     for (const link of node?.links || []) {
       const target = records.find(r => r.id === link.to);
@@ -517,6 +593,7 @@ const tours = (() => {
     $('saveNorth').disabled = !enabled;
     for (const k of ['placeInfo','saveView']) $(k).disabled = !enabled || !nodeFor(current?.id);
     $('placeLink').disabled = !enabled || !nodeFor(current?.id) || !$('targetScene').options.length;
+    if(current)refreshNav();
   }
   function trackBearing(token) {
     if (token !== revision || !panel?.onView || !ready) return;
@@ -593,7 +670,8 @@ const tours = (() => {
       instance.on('load',() => {
         clearTimeout(loadTimer); if (token !== revision||disposed) { dispose(); return; }
         ready = true; enableAim(!preview); trackBearing(token);
-        status(message || (preview ? 'Нажимайте на стрелки для перехода.' : 'Стрелки и метки можно перемещать прямо на сфере.'));
+        status(message || (preview ? 'Нажмите стрелку или откройте список переходов.' : 'Переходы: выберите соседнюю панораму, затем укажите стрелку.'));
+        refreshNav();
       });
       instance.on('error',() => {
         clearTimeout(loadTimer); if (token !== revision||disposed) { dispose(); return; }
@@ -602,10 +680,11 @@ const tours = (() => {
     } catch (e) { if (token === revision) { if (url && !releaseViewer) URL.revokeObjectURL(url); status(errorText(e)); } }
   }
   async function update(operation,message) {
-    if (!isScene() || preview || route?.projectId!==owner()) return;
-    const token = revision, key = current.id, tourId = route.id, view = position();
-    try { await operation(); if (token === revision) await render(key,false,view,message,tourId); }
-    catch (e) { if (token === revision) status(errorText(e)); }
+    if (!isScene() || preview || sceneSaving || route?.projectId!==owner()) return;
+    const token=revision,key=current.id,tourId=route.id,view=position();sceneSaving=true;
+    try { await operation(); if(token===revision)await render(key,false,view,message,tourId); }
+    catch(e){if(token===revision)status(errorText(e));}
+    finally{sceneSaving=false;if(current&&ready)refreshNav();}
   }
   function editSource(edit,msg,recoverGPS=false) {
     return update(async () => {
@@ -634,7 +713,7 @@ const tours = (() => {
   $('saveView').onclick = () => {
     const view = position(); if (view) editRoute((t,key) => { ensureNode(t,key).view = view; },'Начальный взгляд сохранён для этого тура.');
   };
-  $('placeLink').onclick = () => { if (ready && $('targetScene').value) setPlacement({type:'arrow',to:$('targetScene').value}); };
+  $('placeLink').onclick = () => { if(ready&&$('targetScene').value)selectNavTarget($('targetScene').value); };
   $('placeInfo').onclick = () => {
     const text = $('infoText').value.trim();
     if (!text) { status('Введите текст метки.'); return; }
@@ -669,27 +748,10 @@ const tours = (() => {
     if(!tourId||s.kind!=='panorama')return;
     if(mapSource&&mapSource.tourId!==tourId)resetMapLink();
     $('mapSceneActions').hidden=false;$('mapViewScene').hidden=true;
-    const b=$('mapConnectScene');b.hidden=readOnly;
-    b.textContent=mapSource&&mapSource.id!==s.id?'Создать переход сюда':mapSource?'Отменить выбор':'Связать с другой точкой';
-    b.onclick=async()=>{
-      if(readOnly||screen!=='map'||current?.id!==s.id||route?.id!==tourId||!nodeFor(s.id))return;
-      const pid=s.projectId;
-      if(mapSource&&mapSource.id!==s.id){
-        const a=mapSource;b.disabled=true;
-        try{if(a.tourId!==tourId||a.projectId!==pid)throw Error('Панорамы из разных туров.');
-          await linkScenes(pid,tourId,a.id,s.id);if(screen!=='map'||route?.id!==tourId)return;
-          resetMapLink();$('mapLinkHint').hidden=false;$('mapLinkHint').textContent=a.caption+' ↔ '+s.caption+' · Переходы сохранены.';
-          if(current?.id===s.id)await render(s.id,false,position(),'',tourId);
-        }catch(e){$('mapLinkHint').hidden=false;$('mapLinkHint').textContent=errorText(e);}
-        finally{b.disabled=false;if(screen==='map'&&current?.id===s.id&&route?.id===tourId)mapSelect(s,readOnly,tourId);}
-      }else{
-        const selecting=!mapSource;resetMapLink();
-        if(selecting){mapSource={id:s.id,caption:s.caption,tourId,projectId:pid};$('mapLinkHint').hidden=false;$('mapLinkHint').textContent='Тур «'+route.name+'». Выберите вторую панораму на карте.';}
-        mapSelect(s,readOnly,tourId);
-      }
-    };
+    const b=$('mapConnectScene');b.hidden=readOnly;b.textContent='Выбрать цель на карте';
+    b.onclick=()=>beginMapPick();
   }
-  function resetMapLink() { mapSource = null; $('mapLinkHint').hidden = true; }
+  function resetMapLink(){mapSource=null;$('mapLinkHint').hidden=true;$('tourClusterPicker')?.remove();}
   // Work project switches do not alter the independent tour catalog or chosen tour.
-  return {library,openScene,close,mapSelect,mountMap,unmountMap,resize,workspaceState,resetMapLink,previewTour,get busy(){return busy;}};
+  return {library,openScene,close,mapSelect,mountMap,unmountMap,resize,workspaceState,resetMapLink,previewTour,chooseMapTarget,isMapPicking:()=>!!mapSource,get busy(){return busy||sceneSaving;}};
 })();
