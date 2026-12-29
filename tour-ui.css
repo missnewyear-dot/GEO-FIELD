@@ -64,3 +64,41 @@
 @media (orientation:portrait) and (max-width:900px){#mapWorkspace.tour-mode:not([data-focus]) #tourNavBody{max-height:calc(38dvh - 105px);min-height:55px;}}
 
 
+
+/* 0.10.7 / DESIGN SYSTEM: compact architectural/industrial tour controls. */
+#panorama { background:#171917; border-radius:3px; border-color:#4b4d46; }
+#panorama .tour-eyebrow { font:700 .76rem ui-monospace,monospace; letter-spacing:.13em; color:#ff895b; }
+#panorama h2 { margin:.4rem 0; font-size:clamp(1.7rem,3.8vw,3rem); letter-spacing:-.045em; }
+#panorama .tour-library-bar { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:8px; }
+#panorama .tour-library-bar label { grid-column:1/-1; text-transform:uppercase; letter-spacing:.08em; font-size:.78rem; }
+#panorama .tour-library-bar select,#panorama .tour-library-bar input { border-radius:2px; }
+#panorama .tour-library-bar form { min-width:0; }
+#panorama .tour-library-bar button,#panorama .tour-launch-actions button { min-height:44px; border-radius:2px; }
+#panorama .tour-launch-actions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 20px; }
+#panorama .tour-launch-actions p { width:100%; margin:0; }
+#panorama #tourOpenEditor,.tour-primary { background:#ff683b!important; color:#171815!important; border:1px solid #ffab83!important; font-weight:750; }
+#panorama .tour-bulk { grid-template-columns:minmax(0,1fr) minmax(0,1fr); background:#20221f; border-radius:2px; border-color:#62635b; }
+#panorama .tour-filter-row,#panorama .tour-select-row,#panorama .tour-bulk-actions,#panorama #panoScopeCount { grid-column:1/-1; }
+#panorama .tour-search-label { align-self:center; }
+#panorama #panoSearch { min-width:0; margin:0; border-radius:2px; }
+#panorama .pano-library-row { border-radius:2px; background:#22241f; border-bottom:1px solid #4d4e46; margin:0; padding:8px 6px; }
+#panorama .pano-library-row button { border-radius:2px; }
+#tourNavBox { width:auto; align-items:flex-end; max-width:calc(100% - 16px); }
+#tourAddTransition { min-height:44px; border-radius:2px; padding:8px 12px; }
+#tourNavToggle { border-radius:2px; }
+#tourNavBody { width:min(340px,calc(100vw - 42px)); max-height:min(48dvh,390px); border-radius:2px; border-color:#777970; background:#1b1d1bf7; }
+#tourNavBody .tour-nav-edit { border-bottom:1px solid #66685f;padding-bottom:8px; }
+#tourNavBody button { border-radius:2px; }
+#tourNavBody .tour-nav-preview button { background:#ff683b;color:#171815;font-weight:700; }
+#tourNavBody .tour-nav-line { grid-template-columns:minmax(0,1fr) 40px; }
+#tourNavBody .tour-nav-preview img { max-height:120px; }
+#tourNavBody .tour-nav-line button { min-height:40px; }
+#tourNavBody #tourCancelNav { background:transparent;border:1px solid #777970; }
+#tourNavBody .tour-nav-candidates button[aria-pressed=true] { outline:2px solid #ff683b; }
+@media(max-width:680px) {
+ #panorama .tour-library-bar { grid-template-columns:minmax(0,1fr); }
+ #panorama .tour-bulk { grid-template-columns:minmax(0,1fr); }
+ #panorama .tour-launch-actions button { flex:1 1 130px; }
+ #tourAddTransition { min-height:38px; font-size:.78rem; }
+ #mapWorkspace.tour-mode:not([data-focus]) #tourNavBody { max-height:clamp(105px,26dvh,240px); }
+}

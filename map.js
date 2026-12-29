@@ -13,6 +13,10 @@ const mapUI=(()=>{
  const workspace=$('mapWorkspace'), divider=$('mapDivider');
  const tourBack=document.createElement('button');tourBack.type='button';tourBack.id='tourBack';tourBack.textContent='‹ К туру';tourBack.hidden=true;workspace.append(tourBack);
  tourBack.onclick=()=>backToTour();
+ const modeToggle=document.createElement('button');modeToggle.type='button';modeToggle.id='tourModeToggle';modeToggle.className='secondary';modeToggle.hidden=true;$('mediaFocus').before(modeToggle);
+ modeToggle.onclick=()=>{if(!isTour()||!selected||tours.busy)return;const p=photos.find(x=>x.id===selected);if(!p)return;const view=tours.workspaceState();mapPreview=!mapPreview;$('map').classList.toggle('map-preview',mapPreview);if(mapPreview)delete workspace.dataset.mini;select(p,false,view);syncTourButtons();};
+ const settingsToggle=document.createElement('button');settingsToggle.type='button';settingsToggle.id='tourSettingsToggle';settingsToggle.className='secondary';settingsToggle.textContent='Параметры';settingsToggle.hidden=true;modeToggle.after(settingsToggle);
+ settingsToggle.onclick=()=>{if(!isTour()||mapPreview||!selected)return;if(workspace.dataset.focus)focusPane();dock.open=true;dock.scrollIntoView({block:'nearest'});dockHeading.focus({preventScroll:true});};
  const miniToggle=document.createElement('button');miniToggle.type='button';miniToggle.id='tourMiniToggle';miniToggle.className='secondary';miniToggle.textContent='Скрыть карту';miniToggle.hidden=true;$('mediaFocus').after(miniToggle);
  const dock=document.createElement('details');dock.id='tourEditorDock';dock.hidden=true;const dockHeading=document.createElement('summary');dockHeading.textContent='Редактирование панорамы';dock.append(dockHeading);workspace.after(dock);
  const movedControls=[];
@@ -25,14 +29,22 @@ const mapUI=(()=>{
    for(const el of [$('mapSceneActions'),$('pointEditor'),$('mapPane').querySelector('.map-placement')])moveControl(el);
    dock.hidden=mapPreview;
  }
+ function syncTourHeight(){
+   if(!isTour()||workspace.dataset.focus||screen!=='map')return;
+   const nav=document.querySelector('main>nav'),top=workspace.getBoundingClientRect().top+window.scrollY;
+   const available=Math.max(310,Math.floor(window.innerHeight-top-(nav?.getBoundingClientRect().height||56)-12));
+   const value=available+'px';if(workspace.style.getPropertyValue('--tour-fit')!==value)workspace.style.setProperty('--tour-fit',value);
+ }
+ window.addEventListener('resize',()=>requestAnimationFrame(syncTourHeight));
+ if(window.ResizeObserver)new ResizeObserver(()=>requestAnimationFrame(syncTourHeight)).observe($('map').querySelector('.map-heading'));
  function syncTourButtons(){
    const tour=isTour(),focused=workspace.dataset.focus==='media',miniHidden=workspace.dataset.mini==='hidden';
-   tourBack.hidden=!tour;miniToggle.hidden=!(tour&&focused&&workspace.classList.contains('tour-pano'));
+   tourBack.hidden=!tour;modeToggle.hidden=!(tour&&workspace.classList.contains('tour-pano'));settingsToggle.hidden=modeToggle.hidden||mapPreview;modeToggle.textContent=mapPreview?'Редактировать':'Предпросмотр';modeToggle.setAttribute('aria-pressed',String(mapPreview));if(mapPreview)delete workspace.dataset.mini;miniToggle.hidden=!(tour&&focused&&!mapPreview&&workspace.classList.contains('tour-pano'));
    miniToggle.textContent=miniHidden?'Показать карту':'Скрыть карту';miniToggle.setAttribute('aria-pressed',String(!miniHidden));
  }
  miniToggle.onclick=()=>{if(!isTour()||workspace.dataset.focus!=='media')return;if(workspace.dataset.mini==='hidden')delete workspace.dataset.mini;else workspace.dataset.mini='hidden';syncTourButtons();resize();};
  function setTourMode(on){
-   workspace.classList.toggle('tour-mode',on);$('map').classList.toggle('tour-map-mode',on);
+   workspace.classList.toggle('tour-mode',on);$('map').classList.toggle('tour-map-mode',on);$('map').querySelector('.map-heading h2').textContent=on?'Фототур':'Карта объекта';
    $('mapFit').textContent=on?'Все точки':'Весь объект';$('mapClosePhoto').textContent=on?'Закрыть список':'Закрыть';
    const listTitle=$('mapPhotoList').previousElementSibling?.previousElementSibling;if(listTitle?.tagName==='H3')listTitle.textContent=on?'Панорамы тура':'Точки проекта';
    if(screen==='map')$('appBack').hidden=on;
@@ -154,12 +166,12 @@ const mapUI=(()=>{
      $(key).textContent=which===name?(isTour()?'Две области':'Вернуть обе области'):(isTour()&&name==='media'?'На весь экран':label);
      $(key).setAttribute('aria-pressed',String(which===name));
    }
-   syncTourButtons();resize();tours.resize?.();
+   syncTourButtons();syncTourHeight();resize();tours.resize?.();
  }
  function showSplit(on){
-   workspace.classList.toggle('split',on);divider.hidden=!on||isTour();$('mapDetail').hidden=!on;
+   workspace.classList.toggle('split',on);divider.hidden=!on;$('mapDetail').hidden=!on;
    if(!on && workspace.dataset.focus==='media')focusPane();
-   syncTourButtons();resize();
+   syncTourButtons();requestAnimationFrame(syncTourHeight);resize();
  }
  function setPlacement(enabled){
    placing=enabled;$('fieldMap').classList.toggle('placing',enabled);
@@ -321,7 +333,7 @@ const mapUI=(()=>{
    $('moveStatus').textContent='';$('undoMove').disabled=!undoByProject.has(undoScope());
    if(state?.layers)for(const [key,on] of Object.entries(state.layers))$(key).checked=on;
    // Tour maps never display project photos or boundaries. Keep the ordinary map unchanged.
-   setSplit(tourKey?50:(state?.percent||50));$('mapSettings').open=!!state?.settings;
+   setSplit(tourKey?(state?.percent||38):(state?.percent||50));$('mapSettings').open=!!state?.settings;
    if(tourKey&&!state?.layers)$('showPanoPoints').checked=true;
    $('mapName').textContent=tourKey?'Фототур':project()?.name||'Нет проекта';$('mapStatus').textContent='Загрузка локальных данных…';
    photos=[];shapes=[];list();boundaryStatus();renderBoundaryHistory(null);$('boundaryInput').disabled=!!tourKey||!pid;$('exportGeoJSON').disabled=true;$('exportKML').disabled=true;resize();
@@ -347,7 +359,7 @@ const mapUI=(()=>{
    if(state?.center){setCenter(...state.center);zoom=state.zoom}
    const target=photos.find(r=>r.id===(request||state?.selected));
    if(target)select(target,!state?.center,state?.viewer);
-   if(state?.focus && (target||state.focus==='map')){focusPane(state.focus);if(state.focus==='media'&&state.miniHidden){workspace.dataset.mini='hidden';syncTourButtons();resize();}}
+   if(state?.focus && (target||state.focus==='map')){focusPane(state.focus);if(state.focus==='media'&&state.miniHidden&&!mapPreview){workspace.dataset.mini='hidden';syncTourButtons();resize();}}
    if(state?.detailScroll)$('mapDetail').scrollTop=state.detailScroll;draw();}
  function close(){focusPane();tours.resetMapLink();previewTourId=null;mapTourName='';run++;requestSeq++;clearSelection();setTourMode(false);$('mapMarkers').replaceChildren();$('mapPhotoList').replaceChildren();$('exportPanel').hidden=true;$('exportText').value='';pendingExport=null;base=false;for(const image of tileCache.values()){image.onload=image.onerror=null;}tileCache.clear();photos=[];shapes=[];positions=[];pointers.clear();drag=null;gesture=null;$('dragGhost')?.remove();for(const key of ['mapSavePhoto','pointOCR','pointSave','pointClear','pointCenter','mapConnectScene'])$(key).onclick=null;}
  function back(){if(workspace.dataset.focus){focusPane();return true}if(placing){setPlacement(false);return true}if($('pointEditor').open){$('pointEditor').open=false;return true}if($('mapSettings').open){$('mapSettings').open=false;return true}if(selected||!$('mapDetail').hidden){clearSelection();draw();return true}return false;}
@@ -386,7 +398,7 @@ $('exportGeoJSON').onclick=()=>prepareExport(JSON.stringify({type:'FeatureCollec
  $('mapFocus').onclick=()=>focusPane(workspace.dataset.focus==='map'?'':'map');
  $('mediaFocus').onclick=()=>focusPane(workspace.dataset.focus==='media'?'':'media');
  function setSplit(value){
-   const pct=isTour()?50:Math.max(15,Math.min(85,value));
+   const pct=isTour()?Math.max(28,Math.min(65,value)):Math.max(15,Math.min(85,value));
    workspace.style.setProperty('--split',pct+'%');divider.setAttribute('aria-valuenow',String(Math.round(pct)));
    divider.setAttribute('aria-orientation',stacked()?'horizontal':'vertical');
  }

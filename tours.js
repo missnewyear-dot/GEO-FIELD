@@ -50,7 +50,7 @@ const tours = (() => {
   }
   const routeBar = element('div','tour-library-bar');
   routeBar.innerHTML = '<label for="tourChoice">Виртуальный тур</label><select id="tourChoice"></select><form id="createTourForm"><input id="newTourName" required maxlength="100" aria-label="Название нового тура" placeholder="Название нового тура"><button>Создать тур</button></form>';
-  $('tourProject').after(routeBar);
+  $('tourProject').after(routeBar);routeBar.after($('tourTools'));
   const scope = element('div','tour-workspace');
   const toolbar = element('div','tour-toolbar');
   toolbar.innerHTML = '<label>Тур<select id="sceneTourChoice"></select></label><label>Панорама<select id="scenePointChoice"></select></label>';
@@ -65,17 +65,21 @@ const tours = (() => {
   $('placeLink').textContent = 'Посмотреть цель и поставить стрелку';
   $('placeInfo').textContent = 'Указать метку на сфере';
   editor.querySelector('p.sub').textContent = 'Для калибровки севера и начального взгляда наведите центр кадра. Для стрелки или метки выберите место на сфере.';
-  const cancelPlace = button('Отменить размещение',() => { setPlacement(null); status('Размещение отменено.'); });
+  const cancelPlace = button('Отменить размещение',() => { setPlacement(null); cancelNavigation(); status('Размещение отменено.'); });
   cancelPlace.id='tourCancelPlacement';cancelPlace.hidden = true; $('sceneStatus').after(cancelPlace);
   // The navigation overlay stays with the sphere, even when the editor is docked.
   const navBox=element('div','tour-nav-box');navBox.id='tourNavBox';navBox.hidden=true;
-  const navToggle=button('Переходы',()=>{navBody.hidden=!navBody.hidden;navToggle.setAttribute('aria-expanded',String(!navBody.hidden));if(navBody.hidden)resetMapLink();else refreshNav();});
+  const navToggle=button('Переходы',()=>{navBody.hidden=!navBody.hidden;navToggle.setAttribute('aria-expanded',String(!navBody.hidden));if(navBody.hidden)cancelNavigation();else refreshNav();});
+  const addTransition=button('+ Добавить переход',()=>{if(preview||!ready||sceneSaving||!current)return;cancelNavigation();navBody.hidden=false;navToggle.setAttribute('aria-expanded','true');if(panel)beginMapPick();else refreshNav();});
+  addTransition.id='tourAddTransition';addTransition.classList.add('tour-primary');addTransition.hidden=true;
+  const cancelNav=button('Отмена',()=>{cancelNavigation();navBody.hidden=true;navToggle.setAttribute('aria-expanded','false');refreshNav();});cancelNav.id='tourCancelNav';
+  function cancelNavigation(){resetMapLink();navTarget=null;clearThumb();}
   navToggle.id='tourNavToggle';navToggle.setAttribute('aria-expanded','false');
   const navBody=element('div','tour-nav-body');navBody.id='tourNavBody';navBody.hidden=true;
   const navLinks=element('div','tour-nav-links'),navEdit=element('div','tour-nav-edit'),navCandidates=element('div','tour-nav-candidates'),navPreview=element('div','tour-nav-preview');
   const pickButton=button('Выбрать на карте',()=>beginMapPick());
   const navHint=element('p','sub');navHint.setAttribute('role','status');
-  navEdit.append(pickButton,navHint,navCandidates,navPreview);navBody.append(navLinks,navEdit);navBox.append(navToggle,navBody);$('sceneFrame').append(navBox);
+  navEdit.append(pickButton,navHint,navCandidates,navPreview);navEdit.append(cancelNav);navBody.append(navEdit,navLinks);navBox.append(addTransition,navToggle,navBody);$('sceneFrame').append(navBox);
   function clearThumb(){navThumbRun++;if(navThumbURL)URL.revokeObjectURL(navThumbURL);navThumbURL='';navPreview.replaceChildren();}
   function resetNav(){navTarget=null;clearThumb();navLinks.replaceChildren();navCandidates.replaceChildren();navHint.textContent='';navBody.hidden=true;navBox.hidden=true;navToggle.setAttribute('aria-expanded','false');}
   function distanceTo(s){const leg=current&&geoLeg(current,s);return leg&&Number.isFinite(leg.distance)?leg.distance:Infinity;}
@@ -83,7 +87,7 @@ const tours = (() => {
   function nearby(){return records.filter(s=>current&&s.id!==current.id&&nodeFor(s.id)).sort((a,b)=>{const x=distanceTo(a),y=distanceTo(b);return x===y?String(a.caption).localeCompare(String(b.caption),'ru'):x-y;});}
   function refreshNav(){
     if(!current||!nodeFor(current.id)){navBox.hidden=true;return;}
-    navBox.hidden=false;const links=nodeFor(current.id).links||[];navToggle.textContent='Переходы · '+links.length;
+    navBox.hidden=false;const links=nodeFor(current.id).links||[];navToggle.textContent='Переходы · '+links.length;addTransition.hidden=preview;addTransition.disabled=!ready||sceneSaving||nearby().length===0;
     navLinks.replaceChildren(element('strong',null,'Готовые переходы'));
     for(const l of links){const s=records.find(r=>r.id===l.to&&nodeFor(r.id));if(!s)continue;
       const line=element('div','tour-nav-line');const open=button(s.caption+' · '+distanceLabel(s),()=>follow(s.id));open.disabled=!ready||sceneSaving;
@@ -94,7 +98,7 @@ const tours = (() => {
     navEdit.hidden=preview;pickButton.hidden=!panel;pickButton.disabled=!ready||sceneSaving;
     if(preview)return;
     const picking=!!mapSource;pickButton.textContent=picking?'Отменить выбор на карте':'Выбрать на карте';
-    navHint.textContent=picking?'Нажмите соседнюю точку на карте. Исходная панорама останется открытой.':'Ближайшие панорамы этого тура';
+    navHint.textContent=picking?'Шаг 1 / 2 · Выберите точку на карте или в списке. Исходная панорама останется открытой.':navTarget?'Шаг 2 / 2 · Проверьте цель и поставьте стрелку.':'Выберите одну из ближайших панорам';
     navCandidates.replaceChildren();
     for(const s of nearby().slice(0,5)){
       const linked=links.some(l=>l.to===s.id),b=button(s.caption+' · '+distanceLabel(s)+(linked?' · есть связь':''),()=>{resetMapLink();selectNavTarget(s.id);});
@@ -156,12 +160,13 @@ const tours = (() => {
   const checkedPanos = new Set(), panoRows = new Map(), filters = new Map();
   let libraryReady = false, selectionScope = '';
   const bulk = element('div','tour-bulk');
-  bulk.innerHTML = '<div class="tour-filter-row"><label for="panoFilter">Панорамы выбранного тура</label><select id="panoFilter"><option value="inside">В туре</option><option value="outside">Исключённые из этого тура</option><option value="all">Все панорамы этого тура</option></select></div><div class="tour-select-row"><label><input id="panoSelectAll" type="checkbox"> Выбрать все показанные</label><strong id="panoSelectedCount" aria-live="polite"></strong></div><div class="tour-bulk-actions"><button type="button" class="secondary" id="panoInclude">Включить выбранные</button><button type="button" class="secondary" id="panoExclude">Исключить выбранные</button></div><p class="sub" id="panoScopeCount" aria-live="polite"></p>';
+  bulk.innerHTML = '<div class="tour-filter-row"><label for="panoFilter">Панорамы выбранного тура</label><select id="panoFilter"><option value="inside">В туре</option><option value="outside">Исключённые из этого тура</option><option value="all">Все панорамы этого тура</option></select></div><label class="tour-search-label" for="panoSearch">Найти панораму</label><input id="panoSearch" type="search" placeholder="По названию панорамы" autocomplete="off"><div class="tour-select-row"><label><input id="panoSelectAll" type="checkbox"> Выбрать все показанные</label><strong id="panoSelectedCount" aria-live="polite"></strong></div><div class="tour-bulk-actions"><button type="button" class="secondary" id="panoInclude">Включить выбранные</button><button type="button" class="secondary" id="panoExclude">Исключить выбранные</button></div><p class="sub" id="panoScopeCount" aria-live="polite"></p>';
   $('panoList').before(bulk);
   const emptyList = element('p','sub');
   const contextKey = (pid,rid) => JSON.stringify([pid,rid]);
   const inLibrary = () => libraryReady && screen==='panorama' && !!route && selectionScope===contextKey(owner(),route.id);
-  const shown = () => records.filter(s => s.projectId===owner() && ($('panoFilter').value==='all' || ($('panoFilter').value==='inside')===!!nodeFor(s.id)));
+  const shown = () => {const term=$('panoSearch').value.trim().toLocaleLowerCase('ru'); return records.filter(s => s.projectId===owner() && ($('panoFilter').value==='all' || ($('panoFilter').value==='inside')===!!nodeFor(s.id)) && (!term||String(s.caption||s.originalName||'').toLocaleLowerCase('ru').includes(term)));};
+  $('panoSearch').oninput=()=>{if(inLibrary()&&!busy)renderLibraryRows(false);};
   function syncBulk(){
     const valid=inLibrary(), visible=valid?shown():[], ids=new Set(visible.map(s=>s.id));
     for(const key of checkedPanos)if(!ids.has(key))checkedPanos.delete(key);
@@ -170,11 +175,11 @@ const tours = (() => {
     $('panoSelectAll').checked=!!visible.length&&picked.length===visible.length;
     $('panoSelectAll').indeterminate=picked.length>0&&picked.length<visible.length;
     $('panoSelectAll').disabled=!canEdit||!visible.length;
-    $('panoFilter').disabled=!canEdit;
+    $('panoFilter').disabled=!canEdit;$('panoSearch').disabled=!canEdit;
     $('panoInclude').disabled=!canEdit||!picked.some(s=>!nodeFor(s.id));
     $('panoExclude').disabled=!canEdit||!picked.some(s=>nodeFor(s.id));
     $('tourChoice').disabled=!canCreate||!routes.length;
-    $('tourPreview').disabled=!canEdit||!route?.start;
+    $('tourPreview').disabled=!canEdit||!route?.start;$('tourOpenEditor').disabled=!canEdit||!route?.start;
     $('panoFiles').disabled=!canEdit;
     const submit=$('createTourForm').querySelector('button');submit.disabled=!canCreate;
     $('newTourName').disabled=!canCreate;
@@ -185,7 +190,7 @@ const tours = (() => {
   function resetLibraryRows(){
     libraryReady=false; selectionScope=''; checkedPanos.clear(); panoRows.clear();
     $('panoList').replaceChildren(); $('tourChoice').replaceChildren(); $('tourTools').hidden=true;
-    $('suggestions').replaceChildren(); $('panoFilter').value='inside'; syncBulk();
+    $('panoSearch').value=''; $('panoFilter').value='inside'; syncBulk();
   }
   function captureListAnchor(){
     const y=window.scrollY, viewport=window.innerHeight;
@@ -238,7 +243,7 @@ const tours = (() => {
       route=scopeRoutes(pid,[updated],records)[0];routes=routes.map(t=>t.id===rid?route:t);
       for(const key of validKeys)checkedPanos.delete(key);
       $('panoImportStatus').textContent=(include?'Включено в тур: ':'Исключено из тура: ')+validKeys.length;
-      renderLibraryRows(false);suggestions();restoreListAnchor(anchor);
+      renderLibraryRows(false);restoreListAnchor(anchor);
     }catch(e){if(owner()===pid&&screen==='panorama')$('panoImportStatus').textContent=errorText(e);}
     finally{busy=false;if(screen==='panorama'&&owner()===pid){if(libraryReady&&selectionScope===scopeKey)syncBulk();else await library();}}
   }
@@ -276,7 +281,7 @@ const tours = (() => {
       }
       route=scoped;records=ordered(scopeRecords(route,scenes));routes=available;
       choose(pid,route.id);options($('tourChoice'),routes,route.id);
-      libraryReady=true;renderLibraryRows();suggestions();
+      libraryReady=true;renderLibraryRows();
     }catch(e){if(token===libraryRun&&screen==='panorama'){resetLibraryRows();$('panoImportStatus').textContent=errorText(e);}}
   }
   $('createTourForm').onsubmit=async e=>{
@@ -288,34 +293,6 @@ const tours = (() => {
     finally{busy=false;if(screen==='panorama')syncBulk();}
   };
   $('tourChoice').onchange=e=>{if(!libraryReady||busy)return;choose(null,e.target.value);resetMapLink();library();};
-  function suggestions() {
-    const box = $('suggestions'); box.replaceChildren();
-    if(!inLibrary())return;
-    const pairs = new Map(), byRoute = $('routeMode').value === 'route';
-    const members = records.filter(s => nodeFor(s.id));
-    function offer(a,b) {
-      if (!b || nodeFor(a.id).links.some(link => link.to === b.id)) return;
-      const key = [a.id,b.id].sort().join('|'); if (!pairs.has(key)) pairs.set(key,[a,b]);
-    }
-    members.forEach((s,i) => {
-      if (byRoute) { offer(s,members[i+1]); return; }
-      if (!s.gps) return;
-      const candidates = members.filter(b => b !== s && b.gps).map(b => ({b,distance:geoLeg(s,b).distance}));
-      candidates.sort((a,b) => a.distance-b.distance); offer(s,candidates[0]?.b);
-    });
-    for (const [a,b] of pairs.values()) {
-      const leg = geoLeg(a,b), key = route.id, pid=owner();
-      const accept = button('Связать',async () => {
-        if(busy||!inLibrary()||pid!==owner()||route.id!==key)return;
-        busy=true;accept.disabled=true;syncBulk();
-        try { await linkScenes(pid,key,a.id,b.id);if(pid===owner()&&screen==='panorama')await library(); }
-        catch (e) { if(pid===owner()&&screen==='panorama')$('panoImportStatus').textContent=errorText(e); }
-        finally {busy=false;if(pid===owner()&&screen==='panorama'){syncBulk();accept.disabled=false;}}
-      });
-      box.append(row(a.caption + ' ↔ ' + b.caption,leg ? Math.round(leg.distance) + ' м' : 'По порядку маршрута',[accept]));
-    }
-    if (!pairs.size) box.textContent = 'Предложений для выбранного тура нет.';
-  }
   async function imageSize(file) {
     const bytes = async (p,n) => new DataView(await GF.wait(file.slice(p,p+n).arrayBuffer(),15000,'panorama-header'));
     const head = await bytes(0,32);
@@ -428,7 +405,7 @@ const tours = (() => {
   };
   function setPlacement(value) {
     placement = value; cancelPlace.hidden = !value;
-    if(value&&panel)$('mapWorkspace').scrollIntoView({block:'start'});
+    if(value&&panel&&!$('mapWorkspace').dataset.focus)$('mapWorkspace').scrollIntoView({block:'nearest'});
     $('sceneFrame').classList.toggle('placing',!!value);
     if (value) status('Нажмите на нужное место внутри сферы. Сферу можно повернуть перед выбором.');
   }
@@ -670,7 +647,7 @@ const tours = (() => {
       instance.on('load',() => {
         clearTimeout(loadTimer); if (token !== revision||disposed) { dispose(); return; }
         ready = true; enableAim(!preview); trackBearing(token);
-        status(message || (preview ? 'Нажмите стрелку или откройте список переходов.' : 'Переходы: выберите соседнюю панораму, затем укажите стрелку.'));
+        status(message || (preview ? 'Нажмите стрелку или откройте список переходов.' : 'Добавить переход: выберите цель и поставьте стрелку на сфере.'));
         refreshNav();
       });
       instance.on('error',() => {
@@ -726,7 +703,7 @@ const tours = (() => {
   };
   $('scenePointChoice').onchange = e => { if (e.target.value) follow(e.target.value); };
   $('editSceneOnMap').onclick = () => { if(current&&route)navigation(current.id,false,route.id); };
-  $('routeMode').onchange = suggestions;
+  $('tourOpenEditor').onclick=()=>{if(inLibrary()&&!busy&&route?.start)navigation(route.start,false,route.id);};
   async function previewTour(back){
     const dest=screen;
     try{
@@ -748,7 +725,7 @@ const tours = (() => {
     if(!tourId||s.kind!=='panorama')return;
     if(mapSource&&mapSource.tourId!==tourId)resetMapLink();
     $('mapSceneActions').hidden=false;$('mapViewScene').hidden=true;
-    const b=$('mapConnectScene');b.hidden=readOnly;b.textContent='Выбрать цель на карте';
+    const b=$('mapConnectScene');b.hidden=true;b.textContent='Выбрать цель на карте';
     b.onclick=()=>beginMapPick();
   }
   function resetMapLink(){mapSource=null;$('mapLinkHint').hidden=true;$('tourClusterPicker')?.remove();}
