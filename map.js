@@ -170,7 +170,9 @@ const mapUI=(()=>{
  }
  function showSplit(on){
    workspace.classList.toggle('split',on);divider.hidden=!on;$('mapDetail').hidden=!on;
-   if(!on && workspace.dataset.focus==='media')focusPane();
+   // A selected point or cluster must reveal the detail pane when the
+   // map was expanded. Keep the panorama's fullscreen mini-map behavior.
+   if((on && workspace.dataset.focus==='map')||(!on && workspace.dataset.focus==='media'))focusPane();
    syncTourButtons();requestAnimationFrame(syncTourHeight);resize();
  }
  function setPlacement(enabled){
