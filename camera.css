@@ -46,8 +46,8 @@
 }
 
 /* GEO FIELD 0.10.2 — gesture-safe controls. Map and sphere retain their gestures. */
-html,body{touch-action:manipulation;overscroll-behavior:none}
-button,a,input,select,textarea{touch-action:manipulation}
+html,body{touch-action:pan-x pan-y;overscroll-behavior:none}
+button,a,input,select,textarea{touch-action:pan-x pan-y}
 #viewfinder,#viewfinder video{touch-action:none}
 #photo #zoomWrap{display:grid;grid-template-columns:1fr;justify-items:center;gap:3px;position:relative;pointer-events:auto;width:100%;margin:0;padding:0}
 #photo #zoomWrap[hidden]{display:none!important}

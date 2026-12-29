@@ -243,40 +243,43 @@ async function movePhoto(key,from,to) {
 const libraryState = {projectId:'',selected:new Set(),visible:[],generation:0,editing:null,moving:false,trash:false,page:0};
 const galleryPageSize=24;const galleryPager=document.createElement('div');galleryPager.className='row';galleryPager.hidden=true;galleryPager.innerHTML='<button id="galleryPrev" class="secondary">Назад по архиву</button><span id="galleryPage"></span><button id="galleryNext" class="secondary">Далее</button>';$('galleryList').before(galleryPager);
 $('galleryPrev').onclick=()=>{libraryState.page=Math.max(0,libraryState.page-1);renderGallery()};$('galleryNext').onclick=()=>{libraryState.page++;renderGallery()};
-let exportFile=null, exportURL='', exportRun=0;
+let exportFile=null, exportURL='', exportRun=0, exportState=null;
 const libraryError = error => error?.name==='QuotaExceededError' ? 'На устройстве недостаточно места.' : error?.message || String(error);
 
+function clearExportOutput() {
+  exportFile=null; $('photoExportImg').removeAttribute('src'); $('photoDownload').removeAttribute('href');
+  $('photoShare').hidden=true; $('photoDownload').hidden=true;
+  if(exportURL)URL.revokeObjectURL(exportURL);exportURL='';
+}
 function closeExport() {
-  exportRun++; exportFile=null;
-  $('photoExportImg').removeAttribute('src'); $('photoDownload').removeAttribute('href');
-  if (exportURL) URL.revokeObjectURL(exportURL);
-  exportURL='';
+  exportRun++;exportState=null;clearExportOutput();$('photoWatermark').disabled=true;
+}
+async function renderPhotoExport() {
+  const state=exportState,dialog=$('photoExportDialog');if(!state||!dialog.open)return;
+  const token=++exportRun,withWatermark=$('photoWatermark').checked;clearExportOutput();$('photoWatermark').disabled=true;
+  $('photoExportStatus').textContent=withWatermark?'Наношу водяной знак…':'Подготовка оформленной фотографии…';
+  try {
+    const blob=await Branding.exportCopy(state.marked,{...state.settings,enabled:withWatermark});
+    if(token!==exportRun||!dialog.open)return;
+    exportFile=new File([blob],state.name,{type:'image/jpeg'});exportURL=URL.createObjectURL(exportFile);
+    $('photoExportImg').src=exportURL;$('photoDownload').href=exportURL;$('photoDownload').download=state.name;
+    $('photoDownload').hidden=false;$('photoShare').hidden=!navigator.canShare?.({files:[exportFile]});
+    $('photoExportStatus').textContent=state.name;
+  }catch(e){if(token===exportRun)$('photoExportStatus').textContent=libraryError(e)+' Можно отключить водяной знак и повторить.';}
+  finally{if(token===exportRun&&dialog.open)$('photoWatermark').disabled=false;}
 }
 async function sharePhoto(photo) {
-  const dialog=$('photoExportDialog');
-  if (dialog.open) return;
-  closeExport(); const token=exportRun;
-  $('photoExportStatus').textContent='Подготовка оформленной фотографии…';
-  $('photoShare').hidden=true; $('photoDownload').hidden=true;
-  dialog.showModal();
-  try {
+  const dialog=$('photoExportDialog');if(dialog.open)return;closeExport();const token=exportRun;
+  $('photoExportStatus').textContent='Подготовка оформленной фотографии…';dialog.showModal();
+  try{
     let r=await sourcePhoto(photo.id,photo.projectId);
-    if (r.stampVersion!==10 || r.marked?.type!=='image/jpeg') {
-      r=await editPhoto(r,{});
-      window.dispatchEvent(new CustomEvent('geo-photo-updated',{detail:r}));
-      if (screen==='gallery') renderGallery();
-    }
-    if (token!==exportRun || !dialog.open) return;
-    const name=photoDisplayName(r);
-    exportFile=new File([r.marked],name,{type:'image/jpeg'});
-    exportURL=URL.createObjectURL(exportFile);
-    $('photoExportImg').src=exportURL;
-    $('photoDownload').href=exportURL; $('photoDownload').download=name;
-    $('photoDownload').hidden=false;
-    $('photoShare').hidden=!navigator.canShare?.({files:[exportFile]});
-    $('photoExportStatus').textContent=name;
-  } catch (e) { if (token===exportRun) $('photoExportStatus').textContent=libraryError(e); }
+    // Legacy marked photos need an export copy, not a persistent archive rewrite.
+    if(r.stampVersion!==10||r.marked?.type!=='image/jpeg')r=await restamp(r,{});
+    const settings=await Branding.getSettings();if(token!==exportRun||!dialog.open)return;
+    exportState={marked:r.marked,name:photoDisplayName(r),settings};$('photoWatermark').checked=settings.enabled;await renderPhotoExport();
+  }catch(e){if(token===exportRun)$('photoExportStatus').textContent=libraryError(e);}
 }
+$('photoWatermark').onchange=renderPhotoExport;
 $('photoExportDialog').addEventListener('close',closeExport);
 document.body.append($('photoExportDialog'));
 $('photoShare').onclick = async () => {

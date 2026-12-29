@@ -13,3 +13,5 @@
 #photoExportStatus {overflow-wrap:anywhere}
 .library-views {display:flex;gap:.45rem;margin-top:.85rem}
 .library-views [aria-pressed=true] {outline:1px solid var(--accent);color:var(--accent)}
+
+#brandSettingsDialog{max-width:min(500px,calc(100vw - 24px));max-height:90dvh;overflow:auto} #brandSettingsDialog .brand-preview{display:grid;place-items:center;min-height:84px;padding:12px;border:1px solid #47403b;border-radius:12px;background:#292929;margin:10px 0} #brandLogoPreview{max-width:260px;max-height:96px;width:auto;height:auto;object-fit:contain;background:transparent} #brandSettingsOpen{margin-top:8px} #brandSettingsDialog input[type="range"]{padding:10px;accent-color:var(--accent)} #brandSettingsDialog .inline-check,.export-watermark{display:flex;align-items:center;gap:8px;margin:12px 0} #brandSettingsDialog .inline-check input,.export-watermark input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
