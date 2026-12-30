@@ -4,7 +4,9 @@ const tours = (() => {
   let records = [], routes = [], route, current, viewer, releaseViewer;
   let revision = 0, libraryRun = 0, ready = false, busy = false, lastProject, mapSource;
   let panel, preview = false, returnTo = 'panorama', raf = 0, placement;
-  let sceneSaving=false, navTarget=null, navThumbURL='', navThumbRun=0;
+  let sceneSaving=false, navTarget=null, navThumbRun=0;
+  let candidateRun=0,candidatePage=0,thumbJobs=[],thumbBusy=false;
+  const thumbCache=new Map();
   let preferredTour = null;
   const owner=()=>route?.projectId||'';
   const editor = $('sceneEditor'), scene = $('scene');
@@ -73,15 +75,60 @@ const tours = (() => {
   const addTransition=button('+ Добавить переход',()=>{if(preview||!ready||sceneSaving||!current)return;cancelNavigation();navBody.hidden=false;navToggle.setAttribute('aria-expanded','true');if(panel)beginMapPick();else refreshNav();});
   addTransition.id='tourAddTransition';addTransition.classList.add('tour-primary');addTransition.hidden=true;
   const cancelNav=button('Отмена',()=>{cancelNavigation();navBody.hidden=true;navToggle.setAttribute('aria-expanded','false');refreshNav();});cancelNav.id='tourCancelNav';
-  function cancelNavigation(){resetMapLink();navTarget=null;clearThumb();}
+  function cancelNavigation(){resetMapLink();navTarget=null;clearThumb();clearCandidates(true);}
   navToggle.id='tourNavToggle';navToggle.setAttribute('aria-expanded','false');
   const navBody=element('div','tour-nav-body');navBody.id='tourNavBody';navBody.hidden=true;
   const navLinks=element('div','tour-nav-links'),navEdit=element('div','tour-nav-edit'),navCandidates=element('div','tour-nav-candidates'),navPreview=element('div','tour-nav-preview');
   const pickButton=button('Выбрать на карте',()=>beginMapPick());
   const navHint=element('p','sub');navHint.setAttribute('role','status');
-  navEdit.append(pickButton,navHint,navCandidates,navPreview);navEdit.append(cancelNav);navBody.append(navEdit,navLinks);navBox.append(addTransition,navToggle,navBody);$('sceneFrame').append(navBox);
-  function clearThumb(){navThumbRun++;if(navThumbURL)URL.revokeObjectURL(navThumbURL);navThumbURL='';navPreview.replaceChildren();}
-  function resetNav(){navTarget=null;clearThumb();navLinks.replaceChildren();navCandidates.replaceChildren();navHint.textContent='';navBody.hidden=true;navBox.hidden=true;navToggle.setAttribute('aria-expanded','false');}
+  const navPages=element('div','tour-nav-pages');
+  navEdit.append(pickButton,navHint,navCandidates,navPages,navPreview);navEdit.append(cancelNav);navBody.append(navEdit,navLinks);navBox.append(addTransition,navToggle,navBody);$('sceneFrame').append(navBox);
+  function clearThumb(){navThumbRun++;navPreview.replaceChildren();}
+  function clearCandidates(reset=false){
+    candidateRun++;thumbJobs=thumbJobs.filter(job=>job.priority&&job.valid());navCandidates.replaceChildren();navPages.replaceChildren();
+    if(reset){candidatePage=0;thumbCache.clear();}
+  }
+  function resetNav(){navTarget=null;clearThumb();clearCandidates(true);navLinks.replaceChildren();navHint.textContent='';navBody.hidden=true;navBox.hidden=true;navToggle.setAttribute('aria-expanded','false');}
+  // One decode at a time, and only while the same tour/scene still owns the job.
+  // Cache only small derivatives; never keep full panorama blobs or object URLs.
+  async function thumbnail(blob){
+    let bitmap, url, img;
+    try{
+      if(typeof createImageBitmap==='function'){
+        try{bitmap=await createImageBitmap(blob,{resizeWidth:288,resizeHeight:144,resizeQuality:'medium'});}catch{}
+      }
+      if(!bitmap){
+        url=URL.createObjectURL(blob);img=new Image();img.src=url;
+        await img.decode();bitmap=img;
+      }
+      const c=document.createElement('canvas');c.width=288;c.height=144;
+      const ctx=c.getContext('2d');if(!ctx)throw Error('Canvas unavailable');
+      ctx.drawImage(bitmap,0,0,288,144);
+      return c.toDataURL('image/jpeg',.72);
+    }finally{if(bitmap&&bitmap!==img)bitmap.close?.();if(url)URL.revokeObjectURL(url);if(img)img.removeAttribute('src');}
+  }
+  async function pumpThumbs(){
+    if(thumbBusy)return;thumbBusy=true;
+    try{while(thumbJobs.length){
+      const job=thumbJobs.shift();if(!job.valid())continue;
+      try{
+        let data=thumbCache.get(job.key);
+        if(!data){
+          const blobs=await tourStore.image(job.id);if(!job.valid())continue;
+          const preferred=blobs?.display||blobs?.original;if(!preferred)throw Error('No image');
+          try{data=await thumbnail(preferred);}catch(e){if(!job.valid()||!blobs.original||blobs.original===preferred)throw e;data=await thumbnail(blobs.original);}
+          if(!job.valid())continue;
+          thumbCache.set(job.key,data);if(thumbCache.size>16)thumbCache.delete(thumbCache.keys().next().value);
+        }
+        if(job.valid()){job.img.src=data;job.img.hidden=false;job.msg.hidden=true;}
+      }catch{if(job.valid())job.msg.textContent='Нет фото';}
+    }}finally{thumbBusy=false;}
+  }
+  function queueThumb(s,img,msg,valid,priority=false){
+    const job={id:s.id,key:JSON.stringify([owner(),route.id,s.id]),img,msg,valid,priority};
+    if(priority)thumbJobs.unshift(job);else thumbJobs.push(job);
+    void pumpThumbs();
+  }
   function distanceTo(s){const leg=current&&geoLeg(current,s);return leg&&Number.isFinite(leg.distance)?leg.distance:Infinity;}
   function distanceLabel(s){const d=distanceTo(s);return Number.isFinite(d)?(d<10?d.toFixed(1):Math.round(d))+' м':'Без координат';}
   function nearby(){return records.filter(s=>current&&s.id!==current.id&&nodeFor(s.id)).sort((a,b)=>{const x=distanceTo(a),y=distanceTo(b);return x===y?String(a.caption).localeCompare(String(b.caption),'ru'):x-y;});}
@@ -91,7 +138,7 @@ const tours = (() => {
     navLinks.replaceChildren(element('strong',null,'Готовые переходы'));
     for(const l of links){const s=records.find(r=>r.id===l.to&&nodeFor(r.id));if(!s)continue;
       const line=element('div','tour-nav-line');const open=button(s.caption+' · '+distanceLabel(s),()=>follow(s.id));open.disabled=!ready||sceneSaving;
-      const aim=button('↗',()=>{if(!ready||!viewer)return;const p=arrowPosition(l,{...current,view:nodeFor(current.id).view},s);viewer.lookAt(Number.isFinite(p.pitch)?p.pitch:0,Number.isFinite(p.yaw)?p.yaw:0,viewer.getHfov(),400);navBody.hidden=true;navToggle.setAttribute('aria-expanded','false');});aim.setAttribute('aria-label','Показать стрелку к '+s.caption);aim.disabled=!ready;
+      const aim=button('↗',()=>{if(!ready||!viewer)return;const p=arrowPosition(l,{...current,view:nodeFor(current.id).view},s);viewer.lookAt(Number.isFinite(p.pitch)?p.pitch:0,Number.isFinite(p.yaw)?p.yaw:0,viewer.getHfov(),400);navBody.hidden=true;cancelNavigation();navToggle.setAttribute('aria-expanded','false');});aim.setAttribute('aria-label','Показать стрелку к '+s.caption);aim.disabled=!ready;
       line.append(open,aim);navLinks.append(line);
     }
     if(!links.length)navLinks.append(element('p','sub','Переходы ещё не созданы.'));
@@ -99,12 +146,27 @@ const tours = (() => {
     if(preview)return;
     const picking=!!mapSource;pickButton.textContent=picking?'Отменить выбор на карте':'Выбрать на карте';
     navHint.textContent=picking?'Шаг 1 / 2 · Выберите точку на карте или в списке. Исходная панорама останется открытой.':navTarget?'Шаг 2 / 2 · Проверьте цель и поставьте стрелку.':'Выберите одну из ближайших панорам';
-    navCandidates.replaceChildren();
-    for(const s of nearby().slice(0,5)){
-      const linked=links.some(l=>l.to===s.id),b=button(s.caption+' · '+distanceLabel(s)+(linked?' · есть связь':''),()=>{resetMapLink();selectNavTarget(s.id);});
-      b.setAttribute('aria-pressed',String(navTarget===s.id));b.disabled=!ready||sceneSaving;navCandidates.append(b);
+    clearCandidates();
+    if(navBody.hidden||!ready||sceneSaving)return;
+    const rows=nearby(),pages=Math.ceil(rows.length/5);
+    candidatePage=Math.min(candidatePage,Math.max(0,pages-1));
+    const token=revision,run=candidateRun,rid=route.id,pid=owner(),source=current.id;
+    const valid=()=>token===revision&&run===candidateRun&&route?.id===rid&&owner()===pid&&current?.id===source&&!navBody.hidden&&!preview;
+    for(const s of rows.slice(candidatePage*5,candidatePage*5+5)){
+      const linked=links.some(l=>l.to===s.id),label=s.caption+' · '+distanceLabel(s)+(linked?' · есть связь':'');
+      const b=button('',()=>{if(!valid())return;resetMapLink();selectNavTarget(s.id);});
+      b.classList.add('tour-candidate');b.setAttribute('aria-label',label);
+      const frame=element('span','tour-candidate-frame'),img=element('img','tour-candidate-img'),msg=element('span','tour-thumb-placeholder','…');
+      img.alt='';img.hidden=true;frame.append(img,msg);b.append(frame,element('span','tour-candidate-label',label));
+      b.setAttribute('aria-pressed',String(navTarget===s.id));navCandidates.append(b);
+      queueThumb(s,img,msg,()=>valid()&&b.isConnected);
     }
-    if(!nearby().length)navCandidates.append(element('p','sub','В туре нет других панорам.'));
+    if(!rows.length)navCandidates.append(element('p','sub','В туре нет других панорам.'));
+    if(pages>1){
+      const back=button('‹',()=>{candidatePage--;refreshNav();});back.disabled=candidatePage===0;back.setAttribute('aria-label','Предыдущие панорамы');
+      const next=button('Другие ›',()=>{candidatePage++;refreshNav();});next.disabled=candidatePage>=pages-1;next.setAttribute('aria-label','Другие панорамы');
+      navPages.append(back,element('span',null,(candidatePage+1)+' / '+pages),next);
+    }
   }
   async function selectNavTarget(key){
     if(preview||!ready||!current||sceneSaving||key===current.id||!nodeFor(key))return;
@@ -115,13 +177,11 @@ const tours = (() => {
     const title=element('strong',null,target.caption+' · '+distanceLabel(target));
     const img=element('img','tour-target-image');img.alt='Миниатюра '+target.caption;img.hidden=true;
     const msg=element('p','sub','Загрузка миниатюры…');
-    const create=button('Указать стрелку на сфере',()=>{if(!ready||sceneSaving||revision!==token||!nodeFor(key))return;navBody.hidden=true;navToggle.setAttribute('aria-expanded','false');setPlacement({type:'arrow',to:key});});
+    const create=button('Указать стрелку на сфере',()=>{if(!ready||sceneSaving||revision!==token||!nodeFor(key))return;navBody.hidden=true;clearCandidates(true);clearThumb();navToggle.setAttribute('aria-expanded','false');setPlacement({type:'arrow',to:key});});
     create.disabled=!ready||sceneSaving;
     navPreview.append(title,img,msg,create);
-    try{const blobs=await tourStore.image(key);if(token!==revision||thumb!==navThumbRun||navTarget!==key)return;
-      const blob=blobs?.display||blobs?.original;if(!blob)throw Error('Изображение отсутствует');
-      navThumbURL=URL.createObjectURL(blob);img.onload=()=>{img.hidden=false;msg.hidden=true;};img.onerror=()=>{img.hidden=true;msg.hidden=false;msg.textContent='Миниатюра недоступна.';};img.src=navThumbURL;
-    }catch(e){if(token===revision&&thumb===navThumbRun)msg.textContent='Миниатюра недоступна.';}
+    const rid=route.id,pid=owner();
+    queueThumb(target,img,msg,()=>token===revision&&thumb===navThumbRun&&navTarget===key&&route?.id===rid&&owner()===pid&&!navBody.hidden&&!preview,true);
   }
   function beginMapPick(){
     if(preview||!panel||!ready||sceneSaving||!current||!nodeFor(current.id))return;
