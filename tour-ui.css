@@ -111,3 +111,54 @@
 .tour-nav-pages{display:flex;align-items:center;justify-content:space-between;gap:5px}
 .tour-nav-pages:empty{display:none}
 #tourNavBody .tour-nav-pages button{min-height:32px}
+
+/* 0.10.8 — direct manual placement. Five bounded visual choices visible
+   beside the active sphere; context only for an explicitly selected arrow. */
+#sceneFrame.direct-edit #tourNavBox{position:relative;inset:auto;top:auto;bottom:auto;left:auto;right:auto;z-index:6;display:block;width:100%;max-width:none;flex:none;pointer-events:auto;background:#202421;border-top:1px solid #6c7065}
+#sceneFrame.direct-edit #tourNavBody{width:100%;max-width:none;max-height:none;min-height:0;gap:4px;padding:5px 7px;border:0;border-radius:0;box-shadow:none;background:#202421;overflow:auto;touch-action:pan-y}
+#sceneFrame.direct-edit #tourNavBody .tour-nav-edit{border:0;padding:0;gap:4px}
+#sceneFrame.direct-edit .tour-rail-line,#sceneFrame.direct-edit .tour-rail-actions{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+#sceneFrame.direct-edit .tour-rail-line p{flex:1;min-width:110px;font-size:.73rem;color:#dddccf;line-height:1.15}
+#sceneFrame.direct-edit .tour-backlink{display:flex;align-items:center;gap:5px;margin:0;font-size:.72rem;white-space:nowrap;min-height:28px;color:#e8e5d7}
+#sceneFrame.direct-edit .tour-backlink input{width:18px;height:18px;margin:0;accent-color:#ff8c63}
+#sceneFrame.direct-edit #tourNavBody .tour-rail-actions button,#sceneFrame.direct-edit #tourCancelNav{min-height:30px;padding:4px 7px;font-size:.72rem}
+#sceneFrame.direct-edit #tourAddTransition{background:#373d35!important;color:#fff!important;border-color:#84897a!important}
+#sceneFrame.direct-edit .tour-rail-pages{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center}
+#sceneFrame.direct-edit .tour-nav-candidates{display:grid;grid-template-columns:repeat(5,minmax(55px,1fr));gap:4px;overflow-x:auto;min-width:0;overscroll-behavior-x:contain;touch-action:pan-x;padding:1px}
+#sceneFrame.direct-edit .tour-visual-card{min-width:0;border:1px solid #6b7065;background:#2c302a;border-radius:3px;overflow:hidden}
+#sceneFrame.direct-edit #tourNavBody .tour-candidate{display:block;width:100%;min-height:0;border:0;padding:0;background:#30362e;touch-action:pan-x;cursor:grab}
+#sceneFrame.direct-edit .tour-candidate-frame{width:100%;height:auto;aspect-ratio:2/1;max-height:52px;border-radius:0;display:grid}
+#sceneFrame.direct-edit .tour-candidate-label{display:block;font-size:.68rem;line-height:1.15;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 4px;color:#eee}
+#sceneFrame.direct-edit #tourNavBody .tour-candidate-open{width:100%;min-height:24px;padding:3px;font-size:.65rem;text-align:center;border:0;border-top:1px solid #676b61;border-radius:0;background:#1a201d}
+#sceneFrame.direct-edit .tour-nav-pages{flex-direction:column;justify-content:center;gap:1px;font-size:.68rem}
+#sceneFrame.direct-edit #tourNavBody .tour-nav-pages button{padding:3px 5px;min-height:25px;font-size:.7rem;white-space:nowrap}
+#sceneFrame.direct-edit .tour-nav-pages:empty,#sceneFrame.direct-edit .tour-nav-preview:empty{display:none}
+#sceneFrame.direct-edit .tour-nav-links{max-height:95px;overflow:auto;border-top:1px solid #5b6157;padding-top:3px}
+#sceneFrame.direct-edit .tour-arrow-context{display:flex;align-items:center;gap:4px;flex-wrap:wrap;border-top:1px solid #757b6c;padding-top:4px}
+#sceneFrame.direct-edit .tour-arrow-context strong{flex:1;font-size:.75rem;min-width:70px}
+#sceneFrame.direct-edit #tourNavBody .tour-arrow-context button{min-height:28px;font-size:.68rem;padding:3px 6px}
+#sceneFrame.direct-edit .tour-arrow-context[hidden],#sceneFrame.direct-edit .tour-nav-links[hidden],#sceneFrame.direct-edit #tourNavBody[hidden]{display:none!important}
+#sceneFrame.direct-edit.drag-target #panoView{outline:2px solid #ff895b;outline-offset:-2px;cursor:crosshair}
+#sceneFrame.direct-edit .aim{top:calc((100% - var(--tour-rail-h,0px))/2)}
+/* Standalone editor retains its normal panorama height. In map workspace the
+   rail reserves physical height; all placement coordinates come from the sphere itself. */
+#mapWorkspace.tour-mode.tour-pano #mapSphere #sceneFrame.direct-edit{display:flex;flex-direction:column;min-height:0}
+#mapWorkspace.tour-mode.tour-pano #mapSphere #sceneFrame.direct-edit #panoView{flex:1 1 0;height:0!important;min-height:100px}
+#mapWorkspace.tour-mode #mapSphere #sceneFrame.direct-edit #tourNavBox{max-height:49%;overflow:auto}
+#mapWorkspace.tour-mode #mapSphere .tour-workspace:has(#sceneFrame.direct-edit) #sceneStatus{bottom:calc(var(--tour-rail-h,0px) + 5px);max-height:2em;pointer-events:none;font-size:.69rem}
+#mapWorkspace.tour-mode #mapSphere .tour-workspace:has(#sceneFrame.direct-edit) #tourCancelPlacement{display:none}
+#mapWorkspace.tour-mode[data-focus="media"]:has(#sceneFrame.direct-edit) #mapPane{bottom:max(148px,calc(env(safe-area-inset-bottom) + 145px))}
+@media(max-width:680px){
+ #sceneFrame.direct-edit .tour-nav-candidates{grid-template-columns:repeat(5,minmax(83px,1fr))}
+ #sceneFrame.direct-edit .tour-rail-line p{font-size:.68rem;min-width:85px}
+ #sceneFrame.direct-edit .tour-candidate-frame{max-height:39px}
+ #sceneFrame.direct-edit .tour-candidate-label{font-size:.66rem}
+ #sceneFrame.direct-edit .tour-rail-line,#sceneFrame.direct-edit .tour-rail-actions{gap:3px}
+ #sceneFrame.direct-edit #tourNavBody .tour-rail-actions button,#sceneFrame.direct-edit #tourCancelNav{min-height:26px;padding:3px 5px;font-size:.65rem}
+ #sceneFrame.direct-edit #tourNavBody .tour-candidate-open{min-height:22px}
+ #mapWorkspace.tour-mode.split:not([data-focus]) #mapSphere #sceneFrame.direct-edit #tourNavBox{max-height:54%}
+ #mapWorkspace.tour-mode.split:not([data-focus]) #mapSphere #sceneFrame.direct-edit #panoView{min-height:100px}
+}
+/* Override legacy top-offset selectors for the normal-flow bottom rail. */
+#mapWorkspace.tour-mode #mapSphere #sceneFrame.direct-edit #tourNavBox,
+#mapWorkspace.tour-mode[data-focus="media"] #mapSphere #sceneFrame.direct-edit #tourNavBox{top:auto!important;bottom:auto!important;left:auto!important;right:auto!important;max-width:none}

@@ -3,7 +3,7 @@
 // Telegram launch parameters are deliberately outside the cache key space.
 const scope = self.registration.scope;
 const prefix = 'geo-field-shell:' + new URL(scope).pathname + ':';
-const releaseVersion='0.10.7.3';
+const releaseVersion='0.10.8';
 const cacheName = prefix + releaseVersion + '-map-focus-r1';
 const paths = ['index.html','field.css','workspace.css','camera.css','tour-ui.css','photo-library.css',
   'stability.js','branding.js','camera-zoom.js','field.js','map.js','photo-library.js','tours.js','tour-store.js','vendor/pannellum/pannellum.css',

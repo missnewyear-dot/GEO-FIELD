@@ -4,7 +4,7 @@ const tours = (() => {
   let records = [], routes = [], route, current, viewer, releaseViewer;
   let revision = 0, libraryRun = 0, ready = false, busy = false, lastProject, mapSource;
   let panel, preview = false, returnTo = 'panorama', raf = 0, placement;
-  let sceneSaving=false, navTarget=null, navThumbRun=0;
+  let sceneSaving=false, navTarget=null, navThumbRun=0, selectedArrow=null, linkUndo=null, candidateDrag=null, suppressCandidateClick=0;
   let candidateRun=0,candidatePage=0,thumbJobs=[],thumbBusy=false;
   const thumbCache=new Map();
   let preferredTour = null;
@@ -71,24 +71,33 @@ const tours = (() => {
   cancelPlace.id='tourCancelPlacement';cancelPlace.hidden = true; $('sceneStatus').after(cancelPlace);
   // The navigation overlay stays with the sphere, even when the editor is docked.
   const navBox=element('div','tour-nav-box');navBox.id='tourNavBox';navBox.hidden=true;
-  const navToggle=button('Переходы',()=>{navBody.hidden=!navBody.hidden;navToggle.setAttribute('aria-expanded',String(!navBody.hidden));if(navBody.hidden)cancelNavigation();else refreshNav();});
-  const addTransition=button('+ Добавить переход',()=>{if(preview||!ready||sceneSaving||!current)return;cancelNavigation();navBody.hidden=false;navToggle.setAttribute('aria-expanded','true');if(panel)beginMapPick();else refreshNav();});
+  const navToggle=button('Переходы',()=>{if(preview){navBody.hidden=!navBody.hidden;navLinks.hidden=navBody.hidden;}else navLinks.hidden=!navLinks.hidden;navToggle.setAttribute('aria-expanded',String(!navLinks.hidden));if(!navBody.hidden)refreshNav();});
+  const addTransition=button('Переход с карты',()=>{if(preview||!ready||sceneSaving||!current)return;if(panel){beginMapPick();}else{cancelNavigation();refreshNav();}});
   addTransition.id='tourAddTransition';addTransition.classList.add('tour-primary');addTransition.hidden=true;
-  const cancelNav=button('Отмена',()=>{cancelNavigation();navBody.hidden=true;navToggle.setAttribute('aria-expanded','false');refreshNav();});cancelNav.id='tourCancelNav';
-  function cancelNavigation(){resetMapLink();navTarget=null;clearThumb();clearCandidates(true);}
+  const cancelNav=button('Отмена',()=>{cancelNavigation();status('Выбор отменён.');refreshNav();});cancelNav.id='tourCancelNav';
+  function cancelNavigation(){resetMapLink();setPlacement(null);navTarget=null;selectedArrow=null;candidateDrag=null;clearThumb();clearCandidates();}
   navToggle.id='tourNavToggle';navToggle.setAttribute('aria-expanded','false');
   const navBody=element('div','tour-nav-body');navBody.id='tourNavBody';navBody.hidden=true;
   const navLinks=element('div','tour-nav-links'),navEdit=element('div','tour-nav-edit'),navCandidates=element('div','tour-nav-candidates'),navPreview=element('div','tour-nav-preview');
   const pickButton=button('Выбрать на карте',()=>beginMapPick());
   const navHint=element('p','sub');navHint.setAttribute('role','status');
   const navPages=element('div','tour-nav-pages');
-  navEdit.append(pickButton,navHint,navCandidates,navPages,navPreview);navEdit.append(cancelNav);navBody.append(navEdit,navLinks);navBox.append(addTransition,navToggle,navBody);$('sceneFrame').append(navBox);
+  const railLine=element('div','tour-rail-line'), railPages=element('div','tour-rail-pages'), navActions=element('div','tour-rail-actions');
+  const backlinkLabel=element('label','tour-backlink'),backlink=element('input');backlink.type='checkbox';backlink.checked=true;backlink.id='tourBacklink';backlink.onchange=()=>{if(placement?.type==='arrow'&&navTarget===placement.to)placement.backlink=backlink.checked;};backlinkLabel.append(backlink,document.createTextNode('Обратная стрелка'));
+  const undoLink=button('Отменить правку',()=>undoArrow());undoLink.id='tourUndoLink';undoLink.disabled=true;
+  const contextBox=element('div','tour-arrow-context');contextBox.id='tourArrowContext';contextBox.hidden=true;
+  railLine.append(navHint,backlinkLabel,cancelNav);railPages.append(navCandidates,navPages);
+  navActions.append(addTransition,navToggle,undoLink);
+  navEdit.append(railLine,railPages,navActions,navPreview,contextBox);navBody.append(navEdit,navLinks);navBox.append(navBody);$('sceneFrame').append(navBox);
+  // Viewer fills only the area above the compact rail. No thumbnail overlay obscures the sphere.
+  const railSize=()=>{const h=!preview&&!navBox.hidden&&!navBody.hidden?Math.ceil(navBox.getBoundingClientRect().height):0;scope.style.setProperty('--tour-rail-h',h+'px');};
+  if(typeof ResizeObserver!=='undefined')new ResizeObserver(railSize).observe(navBox);
   function clearThumb(){navThumbRun++;navPreview.replaceChildren();}
   function clearCandidates(reset=false){
     candidateRun++;thumbJobs=thumbJobs.filter(job=>job.priority&&job.valid());navCandidates.replaceChildren();navPages.replaceChildren();
     if(reset){candidatePage=0;thumbCache.clear();}
   }
-  function resetNav(){navTarget=null;clearThumb();clearCandidates(true);navLinks.replaceChildren();navHint.textContent='';navBody.hidden=true;navBox.hidden=true;navToggle.setAttribute('aria-expanded','false');}
+  function resetNav(){navTarget=null;selectedArrow=null;candidateDrag=null;clearThumb();clearCandidates(true);navLinks.replaceChildren();navLinks.hidden=true;contextBox.hidden=true;contextBox.replaceChildren();navHint.textContent='';navBody.hidden=true;navBox.hidden=true;navToggle.setAttribute('aria-expanded','false');$('sceneFrame').classList.remove('direct-edit','drag-target');scope.style.setProperty('--tour-rail-h','0px');}
   // One decode at a time, and only while the same tour/scene still owns the job.
   // Cache only small derivatives; never keep full panorama blobs or object URLs.
   async function thumbnail(blob){
@@ -134,31 +143,41 @@ const tours = (() => {
   function nearby(){return records.filter(s=>current&&s.id!==current.id&&nodeFor(s.id)).sort((a,b)=>{const x=distanceTo(a),y=distanceTo(b);return x===y?String(a.caption).localeCompare(String(b.caption),'ru'):x-y;});}
   function refreshNav(){
     if(!current||!nodeFor(current.id)){navBox.hidden=true;return;}
-    navBox.hidden=false;const links=nodeFor(current.id).links||[];navToggle.textContent='Переходы · '+links.length;addTransition.hidden=preview;addTransition.disabled=!ready||sceneSaving||nearby().length===0;
+    navBox.hidden=false;$('sceneFrame').classList.toggle('direct-edit',!preview);if(!preview)navBody.hidden=false;
+    const links=nodeFor(current.id).links||[];navToggle.textContent='Переходы · '+links.length;addTransition.hidden=preview||!panel;addTransition.disabled=!ready||sceneSaving||nearby().length===0;
+    // In preview the rail is hidden and the separate list toggle remains available.
+    if(preview){if(!navToggle.isConnected||navToggle.parentNode!==navBox)navBox.prepend(navToggle);navLinks.hidden=navBody.hidden;}
+    else if(navToggle.parentNode!==navActions)navActions.insertBefore(navToggle,undoLink);
+    undoLink.disabled=!ready||sceneSaving||!linkUndo||linkUndo.rid!==route.id||linkUndo.pid!==owner();
     navLinks.replaceChildren(element('strong',null,'Готовые переходы'));
     for(const l of links){const s=records.find(r=>r.id===l.to&&nodeFor(r.id));if(!s)continue;
       const line=element('div','tour-nav-line');const open=button(s.caption+' · '+distanceLabel(s),()=>follow(s.id));open.disabled=!ready||sceneSaving;
-      const aim=button('↗',()=>{if(!ready||!viewer)return;const p=arrowPosition(l,{...current,view:nodeFor(current.id).view},s);viewer.lookAt(Number.isFinite(p.pitch)?p.pitch:0,Number.isFinite(p.yaw)?p.yaw:0,viewer.getHfov(),400);navBody.hidden=true;cancelNavigation();navToggle.setAttribute('aria-expanded','false');});aim.setAttribute('aria-label','Показать стрелку к '+s.caption);aim.disabled=!ready;
+      const aim=button('↗',()=>{if(!ready||!viewer)return;const p=arrowPosition(l,{...current,view:nodeFor(current.id).view},s);viewer.lookAt(Number.isFinite(p.pitch)?p.pitch:0,Number.isFinite(p.yaw)?p.yaw:0,viewer.getHfov(),400);if(preview)navBody.hidden=true;else navLinks.hidden=true;cancelNavigation();navToggle.setAttribute('aria-expanded','false');});aim.setAttribute('aria-label','Показать стрелку к '+s.caption);aim.disabled=!ready;
       line.append(open,aim);navLinks.append(line);
     }
     if(!links.length)navLinks.append(element('p','sub','Переходы ещё не созданы.'));
-    navEdit.hidden=preview;pickButton.hidden=!panel;pickButton.disabled=!ready||sceneSaving;
-    if(preview)return;
-    const picking=!!mapSource;pickButton.textContent=picking?'Отменить выбор на карте':'Выбрать на карте';
-    navHint.textContent=picking?'Шаг 1 / 2 · Выберите точку на карте или в списке. Исходная панорама останется открытой.':navTarget?'Шаг 2 / 2 · Проверьте цель и поставьте стрелку.':'Выберите одну из ближайших панорам';
-    clearCandidates();
-    if(navBody.hidden||!ready||sceneSaving)return;
+    navEdit.hidden=preview;pickButton.hidden=true;pickButton.disabled=true;
+    if(preview){railSize();return;}
+    const picking=!!mapSource;addTransition.textContent=picking?'Отмена выбора на карте':'Выбрать на карте';
+    const target=navTarget&&records.find(s=>s.id===navTarget);
+    navHint.textContent=picking?'Выберите точку на карте.':target?'Цель: '+target.caption+' · нажмите на сферу':'Перетащите миниатюру или выберите её тапом.';
+    cancelNav.hidden=!picking&&!placement&&!navTarget;
+    refreshArrowContext();clearCandidates();
+    if(!ready||sceneSaving){railSize();return;}
     const rows=nearby(),pages=Math.ceil(rows.length/5);
     candidatePage=Math.min(candidatePage,Math.max(0,pages-1));
     const token=revision,run=candidateRun,rid=route.id,pid=owner(),source=current.id;
     const valid=()=>token===revision&&run===candidateRun&&route?.id===rid&&owner()===pid&&current?.id===source&&!navBody.hidden&&!preview;
     for(const s of rows.slice(candidatePage*5,candidatePage*5+5)){
       const linked=links.some(l=>l.to===s.id),label=s.caption+' · '+distanceLabel(s)+(linked?' · есть связь':'');
-      const b=button('',()=>{if(!valid())return;resetMapLink();selectNavTarget(s.id);});
-      b.classList.add('tour-candidate');b.setAttribute('aria-label',label);
+      const card=element('div','tour-visual-card');
+      const b=button('',()=>{if(!valid()||Date.now()<suppressCandidateClick)return;selectNavTarget(s.id);});
+      b.classList.add('tour-candidate');b.setAttribute('aria-label',label);b.dataset.candidate=s.id;
       const frame=element('span','tour-candidate-frame'),img=element('img','tour-candidate-img'),msg=element('span','tour-thumb-placeholder','…');
       img.alt='';img.hidden=true;frame.append(img,msg);b.append(frame,element('span','tour-candidate-label',label));
-      b.setAttribute('aria-pressed',String(navTarget===s.id));navCandidates.append(b);
+      b.setAttribute('aria-pressed',String(navTarget===s.id));const open=button('Открыть',()=>{if(valid())follow(s.id);});open.classList.add('tour-candidate-open');open.setAttribute('aria-label','Открыть '+s.caption);
+      card.append(b,open);navCandidates.append(card);
+      b.addEventListener('pointerdown',e=>{if(e.button!==0||!e.isPrimary||!valid()||sceneSaving)return;candidateDrag={id:s.id,token:revision,rid:route.id,pid:owner(),source:current.id,pointer:e.pointerId,x:e.clientX,y:e.clientY,moved:false};try{b.setPointerCapture(e.pointerId)}catch{}});
       queueThumb(s,img,msg,()=>valid()&&b.isConnected);
     }
     if(!rows.length)navCandidates.append(element('p','sub','В туре нет других панорам.'));
@@ -166,28 +185,30 @@ const tours = (() => {
       const back=button('‹',()=>{candidatePage--;refreshNav();});back.disabled=candidatePage===0;back.setAttribute('aria-label','Предыдущие панорамы');
       const next=button('Другие ›',()=>{candidatePage++;refreshNav();});next.disabled=candidatePage>=pages-1;next.setAttribute('aria-label','Другие панорамы');
       navPages.append(back,element('span',null,(candidatePage+1)+' / '+pages),next);
-    }
+    }railSize();
   }
-  async function selectNavTarget(key){
+  const dragValid=d=>d&&d.token===revision&&d.rid===route?.id&&d.pid===owner()&&d.source===current?.id&&nodeFor(d.id)&&ready&&!preview&&!sceneSaving;
+  document.addEventListener('pointermove',e=>{const d=candidateDrag;if(!d||d.pointer!==e.pointerId||!dragValid(d))return;if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>9)d.moved=true;if(d.moved){$('sceneFrame').classList.add('drag-target');navHint.textContent='Отпустите на нужном месте сферы.';}});
+  document.addEventListener('pointercancel',e=>{if(candidateDrag?.pointer===e.pointerId){candidateDrag=null;$('sceneFrame').classList.remove('drag-target');refreshNav();}});
+  document.addEventListener('pointerup',e=>{const d=candidateDrag;if(!d||d.pointer!==e.pointerId)return;candidateDrag=null;$('sceneFrame').classList.remove('drag-target');if(!d.moved)return;suppressCandidateClick=Date.now()+450;
+    if(!dragValid(d)||!viewer)return;const host=$('panoView').firstElementChild,r=host?.getBoundingClientRect();const hit=document.elementFromPoint(e.clientX,e.clientY);
+    if(!r||!hit||!host.contains(hit)||hit.closest('.pnlm-controls')||e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){refreshNav();status('Перетаскивание отменено.');return;}
+    const [pitch,yaw]=viewer.mouseEventToCoords(e);if(!Number.isFinite(pitch)||!Number.isFinite(yaw)){refreshNav();return;}
+    cancelNavigation();placeAt({yaw,pitch},{type:'arrow',to:d.id,backlink:backlink.checked});});
+  function selectNavTarget(key){
     if(preview||!ready||!current||sceneSaving||key===current.id||!nodeFor(key))return;
     resetMapLink();
     const target=records.find(s=>s.id===key&&s.projectId===owner());if(!target)return;
-    clearThumb();navTarget=key;const token=revision,thumb=navThumbRun;
-    $('targetScene').value=key;navBox.hidden=false;navBody.hidden=false;navToggle.setAttribute('aria-expanded','true');refreshNav();
-    const title=element('strong',null,target.caption+' · '+distanceLabel(target));
-    const img=element('img','tour-target-image');img.alt='Миниатюра '+target.caption;img.hidden=true;
-    const msg=element('p','sub','Загрузка миниатюры…');
-    const create=button('Указать стрелку на сфере',()=>{if(!ready||sceneSaving||revision!==token||!nodeFor(key))return;navBody.hidden=true;clearCandidates(true);clearThumb();navToggle.setAttribute('aria-expanded','false');setPlacement({type:'arrow',to:key});});
-    create.disabled=!ready||sceneSaving;
-    navPreview.append(title,img,msg,create);
-    const rid=route.id,pid=owner();
-    queueThumb(target,img,msg,()=>token===revision&&thumb===navThumbRun&&navTarget===key&&route?.id===rid&&owner()===pid&&!navBody.hidden&&!preview,true);
+    clearThumb();navTarget=key;selectedArrow=null;
+    $('targetScene').value=key;navBox.hidden=false;navBody.hidden=false;
+    setPlacement({type:'arrow',to:key,backlink:backlink.checked});refreshNav();
   }
+
   function beginMapPick(){
     if(preview||!panel||!ready||sceneSaving||!current||!nodeFor(current.id))return;
-    if(mapSource){resetMapLink();refreshNav();return;}
-    setPlacement(null);mapSource={id:current.id,tourId:route.id,projectId:owner()};
-    navBox.hidden=false;navBody.hidden=false;navToggle.setAttribute('aria-expanded','true');refreshNav();
+    if(mapSource){cancelNavigation();refreshNav();return;}
+    cancelNavigation();mapSource={id:current.id,tourId:route.id,projectId:owner()};
+    navBox.hidden=false;navBody.hidden=false;refreshNav();
     mapUI.beginTourPick();
   }
   function chooseMapTarget(s,tourId){
@@ -469,7 +490,7 @@ const tours = (() => {
     }
   };
   function setPlacement(value) {
-    placement = value; cancelPlace.hidden = !value;
+    placement = value; cancelPlace.hidden = !value;cancelNav.hidden=!value&&!mapSource&&!navTarget;
     if(value&&panel&&!$('mapWorkspace').dataset.focus)$('mapWorkspace').scrollIntoView({block:'nearest'});
     $('sceneFrame').classList.toggle('placing',!!value);
     if (value) status('Нажмите на нужное место внутри сферы. Сферу можно повернуть перед выбором.');
@@ -504,11 +525,44 @@ const tours = (() => {
     const key = current?.id;
     return update(() => tourStore.routeWrite(owner(),route.id,t => edit(t,key)),msg);
   }
+  function arrowEdit(to,apply,message) {
+    if(!ready||preview||sceneSaving||!current||!nodeFor(to)||current.id===to)return;
+    const pid=owner(),rid=route.id,from=current.id;
+    return update(async()=>{let saved;
+      await tourStore.routeWrite(pid,rid,t=>{
+        const a=ensureNode(t,from),b=ensureNode(t,to), before=[structuredClone(a.links),structuredClone(b.links)];
+        apply(a,b,from,to);
+        saved={pid,rid,from,to,before,after:[JSON.stringify(a.links),JSON.stringify(b.links)]};
+      });linkUndo=saved;
+    },message);
+  }
+  function undoArrow(){const u=linkUndo;if(!u||!ready||preview||sceneSaving||u.rid!==route?.id||u.pid!==owner())return;
+    return update(async()=>{await tourStore.routeWrite(u.pid,u.rid,t=>{const a=ensureNode(t,u.from),b=ensureNode(t,u.to);
+      if(JSON.stringify(a.links)!==u.after[0]||JSON.stringify(b.links)!==u.after[1])throw Error('Переходы изменились. Отмена недоступна.');
+      a.links=structuredClone(u.before[0]);b.links=structuredClone(u.before[1]);});linkUndo=null;
+    },'Последнее изменение перехода отменено.');
+  }
+  function refreshArrowContext(){
+    contextBox.replaceChildren();const l=selectedArrow&&nodeFor(current?.id)?.links.find(k=>k.to===selectedArrow);contextBox.hidden=!l||preview;if(!l||preview)return;
+    const dest=records.find(s=>s.id===l.to),from=current.id; if(!dest){contextBox.hidden=true;return;}
+    const title=element('strong',null,current.caption+' → '+dest.caption);const reverseLabel=element('label','tour-backlink');const reverse=element('input');reverse.type='checkbox';reverse.checked=!!nodeFor(dest.id)?.links.some(k=>k.to===from);reverse.disabled=sceneSaving;
+    reverseLabel.append(reverse,document.createTextNode('Обратная стрелка'));
+    reverse.onchange=()=>arrowEdit(dest.id,(a,b,from)=>{if(reverse.checked){if(!b.links.some(k=>k.to===from))b.links.push({to:from,placement:'bearing',yaw:0,pitch:0});}else b.links=b.links.filter(k=>k.to!==from);},'Обратная стрелка обновлена.');
+    const go=button('Перейти',()=>follow(dest.id)),remove=button('Убрать стрелку',()=>arrowEdit(dest.id,(a,b,from,to)=>{a.links=a.links.filter(k=>k.to!==to);},'Стрелка удалена. Обратная не изменена.')),closeCtx=button('Закрыть',()=>{selectedArrow=null;refreshNav();});
+    contextBox.append(title,reverseLabel,go,remove,closeCtx);
+  }
+  function selectArrow(to){if(preview)return follow(to);cancelNavigation();selectedArrow=to;refreshNav();status('Выбрана стрелка. Перетащите её, чтобы изменить положение.');}
   function placeAt(point,key=placement) {
-    if (!ready || !key || preview) return;
+    if (!ready || !key || preview || !Number.isFinite(point.yaw)||!Number.isFinite(point.pitch)) return;
     setPlacement(null);
     if (key.type === 'arrow') {
-      return update(() => linkScenes(owner(),route.id,current.id,key.to,point),'Положение стрелки сохранено.');
+      navTarget=null;const reciprocal=key.backlink!==false;
+      return arrowEdit(key.to,(a,b,from,to)=>{
+        const link=a.links.find(k=>k.to===to);const aim={yaw:point.yaw,pitch:point.pitch,placement:'manual'};
+        if(link)Object.assign(link,aim);else a.links.push({to,...aim});
+        // Existing reverse connections are never removed by placing or moving a forward arrow.
+        if(reciprocal&&!b.links.some(k=>k.to===from))b.links.push({to:from,placement:'bearing',yaw:0,pitch:0});
+      },'Положение стрелки сохранено.');
     }
     const label = key.text;
     return editRoute((t,sceneId) => {
@@ -565,7 +619,7 @@ const tours = (() => {
       const target = records.find(r => r.id === link.to && nodeFor(r.id));
       if (!target) continue;
       const pos = arrowPosition(link,{...current,view:node.view},target);
-      spots.push(hotspot(pos,'geo-arrow',target.caption,() => follow(target.id),{type:'arrow',to:target.id}));
+      spots.push(hotspot(pos,'geo-arrow',target.caption,() => selectArrow(target.id),{type:'arrow',to:target.id,backlink:false}));
     }
     for (const item of node.info) spots.push(hotspot(item,'geo-info',item.text,() => status(item.text),{type:'info',id:item.id}));
     return spots;
@@ -590,7 +644,7 @@ const tours = (() => {
     for (const link of node?.links || []) {
       const target = records.find(r => r.id === link.to);
       if (!target) continue;
-      const move = button('Переместить',() => setPlacement({type:'arrow',to:target.id}));
+      const move = button('Переместить',() => setPlacement({type:'arrow',to:target.id,backlink:false}));
       const remove = button('Убрать связь',() => editRoute(t => {
         const a = ensureNode(t,s.id), b = ensureNode(t,target.id);
         a.links = a.links.filter(l => l.to !== target.id); b.links = b.links.filter(l => l.to !== s.id);
@@ -615,7 +669,7 @@ const tours = (() => {
         };
         actions.push(change);
       }
-      $('hotspotList').append(row(target.caption,'Двусторонний переход',actions));
+      $('hotspotList').append(row(target.caption,nodeFor(target.id)?.links.some(l=>l.to===s.id)?'Двусторонний переход':'Односторонний переход',actions));
     }
     for (const item of node?.info || []) {
       const edit = button('Изменить текст',() => {
@@ -712,7 +766,7 @@ const tours = (() => {
       instance.on('load',() => {
         clearTimeout(loadTimer); if (token !== revision||disposed) { dispose(); return; }
         ready = true; enableAim(!preview); trackBearing(token);
-        status(message || (preview ? 'Нажмите стрелку или откройте список переходов.' : 'Добавить переход: выберите цель и поставьте стрелку на сфере.'));
+        status(message || (preview ? 'Нажмите стрелку или откройте список переходов.' : 'Выберите миниатюру и место стрелки или перетащите её на сферу.'));
         refreshNav();
       });
       instance.on('error',() => {

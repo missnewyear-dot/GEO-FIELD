@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><meta name="theme-color" content="#111111"><title>GEO FIELD 0.10.7.3</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><meta name="theme-color" content="#111111"><title>GEO FIELD 0.10.8</title>
 <script>
 /* Telegram exposes its native bridge or launch parameters inside its WebView. */
 let telegramLaunch=!!(window.TelegramWebviewProxy || window.external?.notify || window.webkit?.messageHandlers?.performAction || window.parent!==window || /tgWebApp(?:Platform|Version|Data)=/.test(location.hash));
@@ -24,7 +24,7 @@ if(navigator.onLine && telegramLaunch){
 <link rel="stylesheet" href="photo-library.css">
 <link rel="stylesheet" href="tour-ui.css">
 </head><body><main>
-<header><button type="button" class="back-button secondary" id="appBack" hidden>‹ Назад</button><div class="logo">GF</div><div><h1>GEO FIELD</h1><small>ГЕКТАР ГРУПП · ИГДИ</small></div><span class="version">v0.10.7.3</span><button id="exitApp" class="secondary" hidden>Выйти</button></header>
+<header><button type="button" class="back-button secondary" id="appBack" hidden>‹ Назад</button><div class="logo">GF</div><div><h1>GEO FIELD</h1><small>ГЕКТАР ГРУПП · ИГДИ</small></div><span class="version">v0.10.8</span><button id="exitApp" class="secondary" hidden>Выйти</button></header>
 <section id="home">
 <div class="project-head"><label for="active">Активный проект</label><button class="text-btn" data-go="projects">Проекты</button></div>
 <select id="active"></select><p class="sub" id="homeStatus" aria-live="polite"></p>
@@ -93,7 +93,7 @@ if(navigator.onLine && telegramLaunch){
 <h3>Положение на карте</h3><label for="sceneName">Название панорамы</label><input id="sceneName" maxlength="140">
 <div class="row"><div><label for="sceneLat">Широта</label><input id="sceneLat" inputmode="decimal"></div><div><label for="sceneLon">Долгота</label><input id="sceneLon" inputmode="decimal"></div></div>
 <div class="row"><button id="saveScene">Сохранить</button><button class="secondary" id="editSceneOnMap">На карте</button></div>
-<h3>Переходы и метки</h3><div id="legacyTargetControls" hidden><label for="targetScene">Куда ведёт стрелка</label><select id="targetScene"></select><button class="secondary wide" id="placeLink">Поставить стрелку</button></div><p class="sub">Новые переходы создаются кнопкой «Добавить переход» над панорамой. Обратная стрелка создаётся вместе с прямой.</p>
+<h3>Переходы и метки</h3><div id="legacyTargetControls" hidden><label for="targetScene">Куда ведёт стрелка</label><select id="targetScene"></select><button class="secondary wide" id="placeLink">Поставить стрелку</button></div><p class="sub">Перетащите миниатюру на сферу или выберите миниатюру и укажите место стрелки. Обратные стрелки можно включать и отключать.</p>
 <label for="infoText">Информационная метка</label><input id="infoText" maxlength="300" placeholder="Текст метки"><button class="secondary wide" id="placeInfo">Поставить метку в центре кадра</button><div id="hotspotList"></div>
 <button id="previewScene" class="wide">Предпросмотр отсюда</button></div></section>
 <section id="links" hidden><h2>Опубликованные ссылки</h2><p>Публикации отключены. Сервер управления доступом не подключён.</p><p class="sub">Фиксированные и обновляемые ссылки, пароль, срок действия и отзыв требуют серверной проверки. Материалы доступны на этом устройстве.</p><button disabled class="secondary wide">Создать ссылку</button><h3>Локальный предпросмотр</h3><div class="row"><button id="previewMap">Карта</button><button id="previewTour">Тур</button></div><label for="previewPhotoSelect">Снимок</label><select id="previewPhotoSelect"></select><button class="secondary wide" id="previewPhotoBtn" disabled>Открыть снимок</button><p id="linksStatus" class="status"></p></section>
