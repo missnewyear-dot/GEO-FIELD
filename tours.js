@@ -289,12 +289,17 @@ const tours = (() => {
     $('tourTools').hidden=!route.members.length;
     syncBulk();restoreListAnchor(saved);
   }
+  function exclusionWarning(keys,question){
+    const consequence='Оригиналы останутся в исключённых панорамах этого тура. Переходы к этим панорамам и от них, их метки и сохранённые в туре ракурсы будут удалены. Повторное включение не восстановит эти правки.';
+    const start=keys.includes(route.start)?' Стартовая панорама исключается: старт сменится на первую оставшуюся панораму, а если тур станет пустым, старт будет сброшен.':'';
+    return question+'\n\n'+consequence+start;
+  }
   async function runMembership(keys,include){
     if(!inLibrary()||busy)return;
     const pid=owner(), rid=route.id, scopeKey=selectionScope, names=route.name;
     const validKeys=[...new Set(keys)].filter(key=>records.some(s=>s.id===key&&s.projectId===pid)&&!!nodeFor(key)!==include);
     if(!validKeys.length)return;
-    if(!include&&!confirm('Исключить из тура «'+names+'» выбранные панорамы ('+validKeys.length+') и их переходы? Оригиналы останутся в списке исключённых панорам этого тура.'))return;
+    if(!include&&!confirm(exclusionWarning(validKeys,'Исключить из тура «'+names+'» выбранные панорамы ('+validKeys.length+')?')))return;
     busy=true;syncBulk();
     try{
       const updated=await tourStore.membershipBatch(pid,rid,validKeys,include);
@@ -310,7 +315,7 @@ const tours = (() => {
   async function changeMembership(s,include,inScene=false){
     if(!s||s.projectId!==owner()||route?.projectId!==owner()||(inScene&&preview))return;
     if(!inScene)return runMembership([s.id],include);
-    if(!include&&!confirm('Исключить панораму из этого тура? Оригинал останется в списке исключённых панорам этого тура.'))return;
+    if(!include&&!confirm(exclusionWarning([s.id],'Исключить панораму из этого тура?')))return;
     const pid=owner(),rid=route.id,key=s.id;
     return update(()=>tourStore.membershipBatch(pid,rid,[key],include),'Состав тура сохранён.');
   }

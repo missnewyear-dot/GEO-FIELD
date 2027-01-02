@@ -406,7 +406,7 @@ $('saveBtn').onclick = async () => {
   finally { setSaving(false); }
 };
 function prepareOffline() {
-  const output=$('offlineStatus'), installed=GF.version||'0.10.7.2';
+  const output=$('offlineStatus'), installed=GF.version||'0.10.7.3';
   const info=document.createElement('p');info.className='sub';info.textContent='Установлена: v'+installed+' · Доступная: не проверена';
   const check=document.createElement('button');check.type='button';check.className='secondary wide';check.textContent='Проверить обновления';
   const apply=document.createElement('button');apply.type='button';apply.className='wide';apply.textContent='Применить обновление';apply.hidden=true;

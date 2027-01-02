@@ -41,7 +41,7 @@ const GF = (() => {
   }
   function closeAll(){rememberDraft();document.querySelectorAll('dialog[open]').forEach(d=>d.close());}
   function stopQueues(){stopEpoch++;log('cancel-queues');}
-  const version='0.10.7.2';
+  const version='0.10.7.3';
   function report(){return JSON.stringify({version,section:screen,dialogs:document.querySelectorAll('dialog[open]').length,operations:{dbWrites:activeWrites,photoSave:!!saving,archive:!!archiveBusy,move:!!libraryState.moving,tour:!!tours.busy,point:!!mapUI.busy},camera:stream?'active':'stopped',draft:!!draft,events:history},null,2);}
   // Avoid accidental browser-wide trackpad pinch / Ctrl-wheel while preserving
   // ordinary scrolling, deliberate browser keyboard zoom, map and panorama handlers.
